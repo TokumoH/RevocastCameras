@@ -18,6 +18,8 @@ const CAMERA = 'c0000000-0000-4000-8000-0000000000cc'
 const MEMBRO = 'a0000000-0000-4000-8000-000000000001'
 const DISPOSITIVO = 'd0000000-0000-4000-8000-0000000000dd'
 const VIDEO = `video:${EU}`
+/** O tópico de gestos da própria sessão (PLA-006, D2): desde a Tarefa 8, abre e fecha junto com o de vídeo. */
+const GESTOS = `gestos:${EU}`
 
 let sequencia = 0
 /** Sessão de vídeo nova (uuid minúsculo, como a câmera gera). */
@@ -181,7 +183,7 @@ describe('/obs/camera: só o vídeo na Fonte do OBS (PLA-005, D5, D8, D10)', () 
     await esperar()
     const topicosDeVideo = m.d.canal.realtime.criados.map((c) => c.topico).filter((t) => t.startsWith('video:'))
     expect(topicosDeVideo).toEqual([VIDEO])
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
     expect(VIDEO).not.toContain(DISPOSITIVO)
     // o `pronto` sai pela função (nunca pelo Broadcast do tópico)
     expect(m.tipos()).toEqual(['pronto'])
@@ -411,7 +413,7 @@ describe('/obs/camera: só o vídeo na Fonte do OBS (PLA-005, D5, D8, D10)', () 
     // a rota segue pareada, sem nada na Fonte
     expect(m.r.container.textContent).toBe('')
     expect(m.d.chamadas.sair).toBe(0)
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
   })
 
   test.each([
@@ -468,7 +470,7 @@ describe('/obs/camera: só o vídeo na Fonte do OBS (PLA-005, D5, D8, D10)', () 
     expect(m.estadoNaPresenca()).toBe('aguardando_episodio')
     // `negado` do canal de vídeo sem episódio não reavalia o dispositivo
     await mudarEpisodio(m, { id: EP, modo: 'teste' })
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
     const avaliacoes = m.d.chamadas.ordem.filter((x) => x === 'dispositivoAtual').length
     m.d.definirEpisodioAtivo(null)
     act(() => m.d.canal.definirEstado(VIDEO, 'negado'))
@@ -528,7 +530,7 @@ describe('/obs/camera: só o vídeo na Fonte do OBS (PLA-005, D5, D8, D10)', () 
     avisarEstudio(m, 'dispositivo_mudou', { dispositivoId: DISPOSITIVO })
     await esperar()
     expect(criados(m, VIDEO)).toBe(abertos + 1)
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
     // o tópico autorizado: o `pronto` sai, a câmera nova oferece, e o vídeo volta à Fonte
     expect(m.tipos().at(-1)).toBe('pronto')
     oferecer(m, novaSessao(), 'c0000000-0000-4000-8000-0000000000c2')
@@ -568,7 +570,7 @@ describe('/obs/camera: só o vídeo na Fonte do OBS (PLA-005, D5, D8, D10)', () 
     await esperar()
     expect(avaliacoes(m)).toBe(antes + 1)
     await esperar(5_000)
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
   })
 
   test('presenca-obs-camera', async () => {
@@ -680,5 +682,210 @@ describe('/obs/camera sem piscar (D8; revisão 1, I5)', () => {
     // o vídeo ocupa a Fonte sem cortar (object-fit: contain) e sem fundo próprio
     expect(css).toMatch(/\.video-da-obs-camera\s*\{[^}]*object-fit:\s*contain/)
     expect(css).toMatch(/\.video-da-obs-camera\s*\{[^}]*background:\s*transparent/)
+  })
+})
+
+describe('/obs/camera: gestos no computador (PLA-006, D5, D8, D11, D12; Tarefa 8)', () => {
+  // o laço confirma e mede pelo relógio da rota (`Date.now`): aqui o relógio falso anda junto com os `setTimeout`
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  })
+  /** Gestos ligados e reconhecidos no computador (`reconhecer_no = 'computador'`), a menos que `aqui` diga outra coisa. */
+  const comGestos =
+    (aqui = true, mais?: (d: Falsos) => void) =>
+    (d: Falsos) => {
+      d.gestos.situacao.ligados = true
+      d.gestos.situacao.reconhecerAqui = aqui
+      mais?.(d)
+    }
+  const vivos = (m: Montado) => m.d.reconhecedores.criados.filter((r) => !r.fechado()).length
+
+  function visibilidade(estado: 'hidden' | 'visible') {
+    Object.defineProperty(document, 'visibilityState', { value: estado, configurable: true })
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  }
+
+  afterEach(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+  })
+
+  test('obs-camera-so-com-computador', async () => {
+    const m = montar({ antes: comGestos(false) })
+    await conectar(m)
+    await esperar(5000)
+    expect(m.video()).not.toBeNull()
+    // reconhecer no celular (`reconhecerAqui: false` aqui): nada
+    expect(m.d.reconhecedores.criados).toHaveLength(0)
+    expect(m.d.quadros.fluxos).toHaveLength(0)
+    // a aba troca para "no computador" e manda `dispositivo_mudou`: com o vídeo em `conectado`, o reconhecedor nasce
+    m.d.gestos.situacao.reconhecerAqui = true
+    avisarEstudio(m, 'dispositivo_mudou', { dispositivoId: DISPOSITIVO })
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+    expect(vivos(m)).toBe(1)
+    expect(m.d.quadros.fluxos.length).toBeGreaterThan(0)
+    for (const f of m.d.quadros.fluxos) expect(f).toBe(m.d.video.fluxoRecebido)
+    // o vídeo sai de `conectado` → fechar; volta → recomeça
+    m.d.video.conexoesCriadas[0].cair()
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    m.d.video.conexoesCriadas[0].conectar()
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(2)
+    expect(vivos(m)).toBe(1)
+    // `visibilitychange` para `hidden` na Fonte → fechar; para `visible` → recomeça (o CEF real fica para o responsável, F18)
+    visibilidade('hidden')
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    await esperar(10_000)
+    expect(m.d.reconhecedores.criados).toHaveLength(2)
+    visibilidade('visible')
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(3)
+    expect(vivos(m)).toBe(1)
+  })
+
+  test('obs-camera-so-com-computador: sem episódio, nenhum canal de gestos nem reconhecedor', async () => {
+    const m = montar({ episodio: null, antes: comGestos() })
+    await esperar()
+    await esperar(5000)
+    expect(m.d.canal.abertos()).toEqual(['estudio'])
+    expect(m.d.reconhecedores.criados).toHaveLength(0)
+    await mudarEpisodio(m, { id: EP, modo: 'teste' })
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
+    await mudarEpisodio(m, null)
+    expect(m.d.canal.abertos()).toEqual(['estudio'])
+  })
+
+  test('obs-camera-interruptor: gestos_mudaram com ligados: false → fechar', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    m.d.gestos.situacao.ligados = false
+    act(() => m.d.canal.entregar(GESTOS, 'gestos_mudaram', { tipo: 'gestos_mudaram', remetente: MEMBRO }))
+    await esperar()
+    expect(vivos(m)).toBe(0)
+  })
+
+  test('obs-camera-nada-na-tela: com o reconhecimento ligado, nenhum texto em nenhum estado', async () => {
+    instalarObs() // saída parada: nem assim aparece texto sem a tecla
+    const m = montar({
+      antes: comGestos(true, (d) => {
+        d.reconhecedores.config.gesto = 'Victory'
+      }),
+    })
+    await esperar()
+    expect(m.r.container.textContent).toBe('')
+    oferecer(m)
+    await esperar(1500)
+    expect(vivos(m)).toBe(1)
+    expect(m.d.gestos.enviados.map((g) => g.gesto)).toContain('Victory')
+    expect(m.r.container.textContent).toBe('')
+    expect(m.r.container.querySelectorAll('video')).toHaveLength(1) // só o vídeo recebido; o de ler quadros fica fora do DOM
+    await esperar(PRESENCA_MINIMA_MS)
+    expect(m.r.container.textContent).toBe('')
+    m.d.video.conexoesCriadas[0].cair()
+    await esperar()
+    expect(m.r.container.textContent).toBe('')
+    m.d.reconhecedores.config.iniciar = 'sem_suporte'
+    m.d.video.conexoesCriadas[0].conectar()
+    await esperar(500)
+    expect(m.r.container.textContent).toBe('')
+    await mudarEpisodio(m, null)
+    expect(m.r.container.textContent).toBe('')
+  })
+
+  test('selo-com-gestos: tecla s com a saída parada → selo com a situação dos gestos; no ar → nada; uma guarda só', async () => {
+    const adicionados = vi.spyOn(window, 'addEventListener')
+    const obs = instalarObs()
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    tecla('s')
+    await esperar()
+    expect(screen.getByText(TEXTO_DA_OBS_CAMERA.gestos.reconhecendo)).toBeTruthy()
+    expect(screen.getByText(TEXTO_DA_OBS_CAMERA.conectado)).toBeTruthy()
+    await esperar(SELO_VISIVEL_MS)
+    expect(m.r.container.textContent).toBe('')
+    // no ar: nada (nem o selo, nem a situação dos gestos)
+    obs.mudarStatus({ streaming: true })
+    tecla('s')
+    await esperar(4000)
+    expect(m.r.container.textContent).toBe('')
+    // a situação muda e o selo acompanha
+    obs.mudarStatus({})
+    m.d.gestos.situacao.reconhecerAqui = false
+    avisarEstudio(m, 'dispositivo_mudou', { dispositivoId: DISPOSITIVO })
+    await esperar()
+    tecla('s')
+    await esperar()
+    expect(screen.getByText(TEXTO_DA_OBS_CAMERA.gestos.outro_aparelho)).toBeTruthy()
+    // uma guarda de saída por rota (VER-056): os eventos de saída do obs-browser têm um ouvinte cada
+    const saidas = adicionados.mock.calls.filter(([tipo]) => (EVENTOS_DE_SAIDA as readonly string[]).includes(String(tipo)))
+    expect(saidas).toHaveLength(EVENTOS_DE_SAIDA.length)
+    // e as frases dos gestos no selo são fixas, uma por situação
+    expect(Object.keys(TEXTO_DA_OBS_CAMERA.gestos).sort()).toEqual(
+      ['aguardando_video', 'carregando', 'desligados', 'falhou', 'lento', 'outro_aparelho', 'reconhecendo', 'sem_suporte'],
+    )
+  })
+
+  test('obs-camera-desmonta-os-gestos: fechar, canal de gestos fechado, nenhum ouvinte nem agendamento', async () => {
+    const adicionados = vi.spyOn(document, 'addEventListener')
+    const removidos = vi.spyOn(document, 'removeEventListener')
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    m.r.unmount()
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    expect(m.d.canal.abertos()).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+    const postos = adicionados.mock.calls.filter(([tipo]) => tipo === 'visibilitychange')
+    expect(postos.length).toBeGreaterThan(0)
+    for (const [, f] of postos) expect(removidos.mock.calls.some(([t, g]) => t === 'visibilitychange' && g === f)).toBe(true)
+  })
+
+  // rodada de revisão 1 (VER-065): I1 no /obs/camera
+  test('obs-camera-estudio-caido-fecha-o-worker', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    act(() => m.d.canal.definirEstado('estudio', 'fechado'))
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    expect(m.d.canal.abertos()).toEqual([])
+  })
+
+  test('obs-camera-topico-de-gestos-caido: a queda de gestos:<uid> é tratada como a do vídeo', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    act(() => m.d.canal.definirEstado(GESTOS, 'fechado'))
+    await esperar()
+    expect(m.d.canal.abertos()).not.toContain(VIDEO)
+    expect(vivos(m)).toBe(0)
+  })
+
+  test('obs-camera-episodio-novo-tenta-de-novo: sem_suporte fica até o episódio novo (D11)', async () => {
+    const m = montar({ antes: comGestos(true, (d) => (d.reconhecedores.config.iniciar = 'sem_suporte')) })
+    await conectar(m)
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+    m.d.reconhecedores.config.iniciar = 'ok'
+    visibilidade('visible') // voltar a ver não é evento novo
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+    m.d.definirEpisodioAtivo({ id: 'e0000000-0000-4000-8000-000000000002', modo: 'ao_vivo' })
+    avisarEstudio(m, 'episodio_ativo_mudou', {})
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(2)
+    expect(vivos(m)).toBe(1)
   })
 })

@@ -3,6 +3,7 @@ import { codigoDoFragmento, resolverDispositivo } from '../domains/acesso/dispos
 import type { EstadoDoDispositivo, TipoDeDispositivo } from '../domains/acesso/dispositivos'
 import type { PresencaNoEstudio } from '../domains/aovivo/mensagens'
 import type { CanalDoEstudio, EstadoDoCanal } from '../domains/aovivo/portas'
+import type { SituacaoDosGestos } from '../domains/captura/gestos'
 import { PRESENCA_MINIMA_MS } from '../domains/captura/sinais'
 import { ErroDeConfiguracao } from '../shared/infra/configuracao'
 import { REABRIR_CANAIS_MS } from './canais'
@@ -99,12 +100,24 @@ export function useDispositivo(
   return { estado, servicos, tentarDeNovo, marcarRevogado }
 }
 
+/**
+ * A situação dos gestos que vai na presença de `camera` e `obs_camera` (PLA-006, D8, D12; Tarefa 8), espalhada no corpo de
+ * `presenca()`: um objeto **novo** só com `estado`, `quadrosPorSegundo` e `msPorQuadro` (nenhum quadro, ponto da mão ou
+ * pontuação; os números já vêm arredondados do laço). Sem situação conhecida ou com `desligados` (interruptor desligado ou
+ * sem episódio), o campo não vai: a aba já sabe do interruptor pelo estado no ar, e a presença fica a mesma da E4 com os
+ * gestos desligados. A coalescência é a de `atualizarPresenca` (uma marcação a cada `PRESENCA_MINIMA_MS`, junto com o vídeo).
+ */
+export function gestosNaPresenca(s: SituacaoDosGestos | null): { gestos?: SituacaoDosGestos } {
+  if (s === null || s.estado === 'desligados') return {}
+  return { gestos: { estado: s.estado, quadrosPorSegundo: s.quadrosPorSegundo, msPorQuadro: s.msPorQuadro } }
+}
+
 /** Opções de `acompanharEstudio`. */
 export interface OpcoesDoEstudio {
   tipo: TipoDeDispositivo
   dispositivo: DispositivoPareado
   servicos: ServicosDoDispositivo
-  /** Corpo da presença em `estudio` (D14), lido a cada marcação. */
+  /** Corpo da presença em `estudio` (D14), lido a cada marcação (desde a E5, com `gestosNaPresenca` nas rotas do vídeo). */
   presenca(): PresencaNoEstudio
   /**
    * Janela mínima entre duas marcações pedidas por `atualizarPresenca` (D13 do PLA-005; F1: 5 chamadas de presença por
@@ -130,7 +143,10 @@ export interface OpcoesDoEstudio {
  * - marca a presença ao abrir (o adaptador a remarca a cada volta a `conectado`);
  * - `atualizarPresenca()` (desde a E4, D13 do PLA-005) coalesce: depois de cada marcação abre uma janela de
  *   `presencaMinimaMs`; o que mudar dentro dela sai **uma vez**, no fim, com o corpo lido na hora; um corpo igual ao último
- *   marcado nunca é remarcado (fora da janela, a mudança sai na hora e abre outra janela);
+ *   marcado nunca é remarcado (fora da janela, a mudança sai na hora e abre outra janela); desde a E5 (PLA-006, D12), a
+ *   situação dos gestos entra no mesmo corpo e na mesma janela (a rota chama `atualizarPresenca` também quando ela muda);
+ * - o `gestos_mudaram` não passa por aqui: chega no tópico de gestos da própria sessão, que a rota abre junto com o de vídeo,
+ *   e é repassado ao `acompanharGestos` (`useGestos.ts`), que relê a situação no banco;
  * - `revogacao` do próprio `usuarioId` → fecha os canais, `sair()` e `marcarRevogado()`; de outro
  *   usuário → `aoRevogarOutro`; `episodio_ativo_mudou` → `aoEpisodioMudar`; `dispositivo_mudou` → `aoDispositivoMudar`;
  * - canal `fechado` ou `negado` (o mesmo vale para o `:controle` e o `:estado` do palco, por `canalPerdido`) → fecha

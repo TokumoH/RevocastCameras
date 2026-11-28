@@ -5,6 +5,7 @@ import type { SinalDaCamera, SinalDaObs } from '../../domains/captura/sinais'
 import { PRESENCA_MINIMA_MS } from '../../domains/captura/sinais'
 import type { EstadoDoVideo } from '../../domains/captura/sinais'
 import type { CanalDeVideo } from '../../domains/captura/portas'
+import type { RespostaDoGesto } from '../../domains/captura/gestos'
 import type { ServicosDoDispositivo } from '../servicos'
 import { lerArquivoDoRepositorio } from '../lerArquivoDoRepositorio'
 import { criarFalsos, criarFalsosDeDispositivo } from '../servicosFalsos'
@@ -19,6 +20,8 @@ const OBS = 'c0000000-0000-4000-8000-0000000000cc'
 const MEMBRO = 'a0000000-0000-4000-8000-000000000001'
 const DISPOSITIVO = 'd0000000-0000-4000-8000-0000000000dd'
 const VIDEO = `video:${EU}`
+/** O tópico de gestos da própria sessão (PLA-006, D2): desde a Tarefa 8, abre e fecha junto com o de vídeo. */
+const GESTOS = `gestos:${EU}`
 /** SDP acima do teto de 12 000 caracteres (D4), montado no teste. */
 const SDP_GRANDE = `v=0\r\n${'a'.repeat(12_001)}`
 
@@ -674,7 +677,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     })
     await esperar()
     expect(screen.getByText(TEXTO_DA_CAMERA.aguardando_toque)).toBeTruthy()
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
     expect(m.d.video.camera.ligacoes).toBe(1) // o consentimento não volta sozinho (D7)
     await tocar(m)
     expect(m.d.video.camera.ligacoes).toBe(2)
@@ -689,7 +692,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     // o episódio começa: abre o tópico da própria sessão e a câmera liga (consentimento da página)
     await mudarEpisodio(m, { id: EP, modo: 'teste' })
     expect(m.criados(VIDEO)).toBe(1)
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
     expect(m.d.video.camera.ligacoes).toBe(1)
     expect(m.ofertas()).toHaveLength(1)
     // o episódio acaba: o canal de vídeo fecha
@@ -718,7 +721,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     await esperar(5000)
     expect(m.criados('estudio')).toBe(2)
     expect(m.criados(VIDEO)).toBe(4)
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
   })
 
   test('voltar a ver com o estudio caído não abre o canal de vídeo (a reabertura consulta de novo)', async () => {
@@ -732,7 +735,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     expect(m.criados(VIDEO)).toBe(1)
     expect(m.d.canal.abertos()).toEqual([])
     await esperar(5000)
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
     expect(m.criados(VIDEO)).toBe(2)
   })
 
@@ -767,7 +770,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     await esperar()
     expect(m.episodioAtivo.mock.calls.length).toBe(consultas + 1)
     expect(m.criados(VIDEO)).toBe(1) // o tópico é da sessão, não do episódio
-    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO])
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
     expect(m.d.video.conexoesCriadas[0].fechada()).toBe(false)
     expect(m.ofertas()).toHaveLength(1)
     await tocar(m)
@@ -778,5 +781,363 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     await esperar()
     expect(m.d.video.camera.ligada()).toBe(false)
     expect(m.d.canal.abertos()).toEqual(['estudio'])
+  })
+})
+
+describe('/camera no ar: gestos (PLA-006, D5, D8, D10–D12; Tarefa 8)', () => {
+  // o laço confirma e mede pelo relógio da rota (`Date.now`): aqui o relógio falso anda junto com os `setTimeout`
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  })
+  /** Os gestos ligados no banco (o falso começa desligado, como `gestos_ligados`) e, opcionalmente, mais configuração. */
+  const comGestos = (mais?: (d: Falsos) => void) => (d: Falsos) => {
+    d.gestos.situacao.ligados = true
+    mais?.(d)
+  }
+  const vivos = (m: Montado) => m.d.reconhecedores.criados.filter((r) => !r.fechado()).length
+  const presencaDosGestos = (m: Montado) => (m.d.canal.presencas('estudio').at(-1) as { gestos?: unknown } | undefined)?.gestos
+
+  function visibilidade(estado: 'hidden' | 'visible') {
+    Object.defineProperty(document, 'visibilityState', { value: estado, configurable: true })
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  }
+
+  afterEach(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+  })
+
+  test('gestos-so-com-camera-ligada: antes do toque, nenhum reconhecedor mesmo com ligados e reconhecerAqui', async () => {
+    const m = montar({ antes: comGestos() })
+    await esperar()
+    await esperar(60_000)
+    expect(m.d.gestos.situacao).toEqual({ ligados: true, reconhecerAqui: true })
+    expect(m.d.reconhecedores.criados).toHaveLength(0)
+    expect(m.d.quadros.fluxos).toHaveLength(0)
+    await tocar(m)
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+    expect(vivos(m)).toBe(1)
+  })
+
+  test('gestos-sem-segundo-getusermedia: a câmera liga uma vez; a fonte de quadros recebe o fluxoDaPrevia', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(5000)
+    expect(vivos(m)).toBe(1)
+    expect(m.d.video.camera.criadas).toBe(1)
+    expect(m.d.video.camera.ligacoes).toBe(1)
+    expect(m.d.quadros.fluxos.length).toBeGreaterThan(0)
+    for (const f of m.d.quadros.fluxos) expect(f).toBe(m.d.video.fluxoDaCamera)
+    expect(m.d.quadros.fontes.quadrosPedidos()).toBeGreaterThan(10)
+  })
+
+  test('canal-de-gestos-so-com-episodio: abre e fecha junto com o de vídeo', async () => {
+    const m = montar({ episodio: null, antes: comGestos() })
+    await esperar()
+    expect(m.criados(GESTOS)).toBe(0)
+    await mudarEpisodio(m, { id: EP, modo: 'teste' })
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
+    await mudarEpisodio(m, null)
+    expect(m.d.canal.abertos()).toEqual(['estudio'])
+    // sem WebRTC, nenhum dos dois (a câmera nunca liga)
+    const s = montar({ antes: comGestos((d) => (d.video.config.videoDireto = false)) })
+    await esperar()
+    expect(s.criados(GESTOS)).toBe(0)
+  })
+
+  test('interruptor-desliga-o-worker: gestos_mudaram e situacao() → ligados: false → fechar do reconhecedor', async () => {
+    const situacao = vi.fn()
+    const m = montar({
+      antes: comGestos((d) => {
+        d.gestos.repo.situacao = situacao.mockImplementation(d.gestos.repo.situacao.bind(d.gestos.repo))
+      }),
+    })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    const antes = situacao.mock.calls.length
+    m.d.gestos.situacao.ligados = false
+    act(() => m.d.canal.entregar(GESTOS, 'gestos_mudaram', { tipo: 'gestos_mudaram', remetente: MEMBRO }))
+    await esperar()
+    expect(situacao.mock.calls.length).toBe(antes + 1)
+    expect(vivos(m)).toBe(0)
+    expect(m.d.reconhecedores.registro.at(-1)).toBe('fechar#0')
+    // e ligado de novo, volta
+    m.d.gestos.situacao.ligados = true
+    act(() => m.d.canal.entregar(GESTOS, 'gestos_mudaram', { tipo: 'gestos_mudaram', remetente: MEMBRO }))
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+  })
+
+  test('onde-reconhecer: dispositivo_mudou relê; no computador, o celular não reconhece', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    m.d.gestos.situacao.reconhecerAqui = false
+    avisarEstudio(m, 'dispositivo_mudou', { dispositivoId: DISPOSITIVO })
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    await tocar(m)
+    expect(screen.getByText(TEXTO_DA_CAMERA.gestos.outro_aparelho)).toBeTruthy()
+  })
+
+  test.each<[RespostaDoGesto, string]>([
+    ['enviado', TEXTO_DA_CAMERA.respostaDoGesto.enviado],
+    ['intervalo', TEXTO_DA_CAMERA.respostaDoGesto.intervalo],
+    ['desligados', TEXTO_DA_CAMERA.respostaDoGesto.desligados],
+    ['sem_palco', TEXTO_DA_CAMERA.respostaDoGesto.sem_palco],
+  ])('ultimo-gesto-no-status (%s)', async (resposta, frase) => {
+    const m = montar({
+      antes: comGestos((d) => {
+        d.gestos.responderCom(async () => resposta)
+        d.reconhecedores.config.gesto = 'Victory'
+      }),
+    })
+    await conectar(m)
+    await esperar(1500)
+    expect(m.d.gestos.enviados.map((g) => g.gesto)).toContain('Victory')
+    await esperar(STATUS_VISIVEL_MS + 100)
+    expect(m.main()?.textContent).toBe('') // nada sem o toque
+    await tocar(m)
+    const linha = [...m.r.container.querySelectorAll('.status-dos-gestos')].map((p) => p.textContent ?? '').find((t) => t.startsWith('Último gesto: ✌️'))
+    expect(linha).toMatch(/^Último gesto: ✌️ \(há \d+ s\) · /)
+    expect(linha?.endsWith(frase)).toBe(true)
+    // frase fixa: só o emoji do gesto, o tempo e a resposta traduzida
+    expect(Object.values(TEXTO_DA_CAMERA.respostaDoGesto)).toContain(frase)
+    await esperar(STATUS_VISIVEL_MS + 100)
+    expect(m.r.container.querySelector('.status-dos-gestos')).toBeNull()
+  })
+
+  test('status-dos-gestos: com o reconhecimento ligado, o toque mostra a situação; desligados sem gesto, nada', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    await tocar(m)
+    expect(screen.getByText(TEXTO_DA_CAMERA.gestos.reconhecendo).className).toBe('status-dos-gestos')
+    m.d.gestos.situacao.ligados = false
+    act(() => m.d.canal.entregar(GESTOS, 'gestos_mudaram', { tipo: 'gestos_mudaram', remetente: MEMBRO }))
+    await esperar(STATUS_VISIVEL_MS + 100)
+    await tocar(m)
+    expect(m.r.container.querySelector('.status-dos-gestos')).toBeNull()
+    expect(m.main()?.textContent).toBe(TEXTO_DA_CAMERA.conectado + TEXTO_DA_CAMERA.previa)
+  })
+
+  test('pagina-escondida-para: visibilitychange para hidden → fechar; voltar a ver → recomeça', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    visibilidade('hidden')
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+    await esperar(10_000)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+    visibilidade('visible')
+    m.voltarAVer()
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(2)
+    expect(vivos(m)).toBe(1)
+  })
+
+  test('revogado-para-os-gestos: revogação → fechar e canal de gestos fechado', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    expect(m.d.canal.abertos()).toContain(GESTOS)
+    avisarEstudio(m, 'revogacao', { usuario: EU })
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    expect(m.d.canal.abertos()).not.toContain(GESTOS)
+    expect(screen.getByText(TEXTO_DO_DISPOSITIVO.revogado)).toBeTruthy()
+    await esperar(60_000)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+  })
+
+  test('saida-desliga-os-gestos: desmontar fecha o worker e não deixa agendamento', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    m.r.unmount()
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    expect(m.d.canal.abertos()).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  test('tela-preta-sem-video com o reconhecimento ligado: nenhum <video> no DOM', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(2000)
+    expect(vivos(m)).toBe(1)
+    expect(m.d.quadros.fontes.quadrosPedidos()).toBeGreaterThan(10)
+    expect(m.r.container.querySelector('video')).toBeNull()
+    expect(document.querySelector('video')).toBeNull()
+    await tocar(m)
+    expect(document.querySelector('video')).toBeNull()
+  })
+
+  test('presenca-com-gestos: a situação dos gestos vai na presença, coalescida com o vídeo em 10 s', async () => {
+    const m = montar({ antes: comGestos((d) => (d.reconhecedores.config.msDoWorker = 90)) })
+    await esperar()
+    // a primeira marcação sai ao abrir o `estudio`, antes de a situação dos gestos ser conhecida
+    expect(m.d.canal.presencas('estudio')).toHaveLength(1)
+    expect(presencaDosGestos(m)).toBeUndefined()
+    await tocar(m)
+    responder(m)
+    await esperar(1000)
+    expect(m.d.canal.presencas('estudio')).toHaveLength(1) // dentro da janela
+    await esperar(PRESENCA_MINIMA_MS)
+    const presencas = m.d.canal.presencas('estudio')
+    expect(presencas).toHaveLength(2) // vídeo e gestos mudaram juntos: uma marcação só
+    expect((presencas[1] as { video: { estado: string } }).video.estado).toBe('conectado')
+    expect(presencaDosGestos(m)).toMatchObject({ estado: 'reconhecendo', quadrosPorSegundo: 10 })
+    // os gestos desligados saem da presença (a aba sabe do interruptor pelo estado no ar)
+    m.d.gestos.situacao.ligados = false
+    act(() => m.d.canal.entregar(GESTOS, 'gestos_mudaram', { tipo: 'gestos_mudaram', remetente: MEMBRO }))
+    await esperar(PRESENCA_MINIMA_MS)
+    expect(presencaDosGestos(m)).toBeUndefined()
+    expect(m.d.canal.presencas('estudio')).toHaveLength(3)
+  })
+
+  test('presenca-sem-quadro: a presença leva só gestos: { estado, quadrosPorSegundo, msPorQuadro }', async () => {
+    const m = montar({ antes: comGestos((d) => (d.reconhecedores.config.msDoWorker = 90)) })
+    await conectar(m)
+    await esperar(PRESENCA_MINIMA_MS * 2)
+    const p = m.d.canal.presencas('estudio').at(-1) as Record<string, unknown>
+    expect(Object.keys(p).sort()).toEqual(['dispositivoId', 'gestos', 'obs', 'tipo', 'video'])
+    const g = p.gestos as Record<string, unknown>
+    expect(Object.keys(g).sort()).toEqual(['estado', 'msPorQuadro', 'quadrosPorSegundo'])
+    expect(g.estado).toBe('reconhecendo')
+    expect(g.quadrosPorSegundo).toBe(10)
+    // o tempo por quadro, arredondado (o do worker, 90 ms, maior que a ida e volta de 20 ms no relógio falso); nenhuma
+    // pontuação no lugar dele
+    expect(g.msPorQuadro).toBe(90)
+    const tudo = JSON.stringify(m.d.canal.presencas('estudio'))
+    expect(tudo).not.toMatch(/confianca|pontua|imagem|landmark/i)
+  })
+
+  test.each<['sem_suporte' | 'lento', (d: Falsos) => void, number]>([
+    ['sem_suporte', (d) => (d.reconhecedores.config.iniciar = 'sem_suporte'), 500],
+    ['lento', (d) => (d.reconhecedores.config.msPorQuadro = 450), 15_000],
+  ])('sem-suporte-sugere-o-computador (%s): o status traz a frase', async (estado, configurar, ms) => {
+    const m = montar({ antes: comGestos(configurar) })
+    await conectar(m)
+    await esperar(ms)
+    expect(vivos(m)).toBe(0)
+    await tocar(m)
+    expect(screen.getByText(TEXTO_DA_CAMERA.gestos[estado])).toBeTruthy()
+    expect(TEXTO_DA_CAMERA.gestos[estado]).toContain('Escolha reconhecer no computador.')
+    // o toque é evento novo: tenta de novo (D11)
+    expect(m.d.reconhecedores.criados.length).toBeGreaterThanOrEqual(2)
+  })
+
+  // rodada de revisão 1 (VER-065): N1 e I1
+  test('ultimo-gesto-ha-n-segundos: o "há N s" é o tempo entre o gesto e o toque', async () => {
+    let enviadoEm = 0
+    const m = montar({
+      antes: comGestos((d) => {
+        d.gestos.responderCom(async () => {
+          enviadoEm = Date.now()
+          return 'enviado'
+        })
+        d.reconhecedores.config.gesto = 'Victory'
+      }),
+    })
+    await conectar(m)
+    await esperar(1500)
+    expect(enviadoEm).toBeGreaterThan(0)
+    // o toque cai 7,3 s depois do envio (o quadro do gesto começou ~20 ms antes dele): "há 7 s"
+    await esperar(7300 - (Date.now() - enviadoEm) - 12)
+    await tocar(m)
+    const linha = [...m.r.container.querySelectorAll('.status-dos-gestos')].map((p) => p.textContent ?? '').find((t) => t.startsWith('Último gesto'))
+    expect(linha).toBe(TEXTO_DA_CAMERA.ultimoGesto('✌️', 7, TEXTO_DA_CAMERA.respostaDoGesto.enviado))
+  })
+
+  test('camera-desligada-fecha-o-worker: a câmera perdida e sem religar encerra o reconhecimento', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    m.d.video.camera.proxima = 'sem_permissao' // o religar automático do emissor é recusado
+    m.d.video.camera.perder()
+    await esperar(500)
+    expect(m.d.video.camera.ligada()).toBe(false)
+    expect(vivos(m)).toBe(0)
+  })
+
+  test('camera-lenta-reconhece-quando-liga: getUserMedia mais lento que a situacao() não deixa os gestos parados', async () => {
+    const m = montar({
+      antes: comGestos((d) => {
+        const criar = d.servicos.aparelho.camera
+        d.servicos.aparelho.camera = () => {
+          const c = criar()
+          const ligarDeVerdade = c.ligar.bind(c)
+          c.ligar = async () => {
+            await new Promise((r) => setTimeout(r, 3000)) // o pedido de permissão do celular
+            return ligarDeVerdade()
+          }
+          return c
+        }
+      }),
+    })
+    await esperar()
+    await tocar(m)
+    await esperar(1000)
+    expect(m.d.video.camera.ligada()).toBe(false)
+    expect(vivos(m)).toBe(0) // a situacao() do toque já voltou, com a câmera ainda sem fluxo
+    await esperar(3000)
+    responder(m)
+    await esperar(1000)
+    expect(m.d.video.camera.ligada()).toBe(true)
+    expect(vivos(m)).toBe(1)
+  })
+
+  test('estudio-caido-fecha-o-worker: o estudio fechado para os gestos até a reabertura', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    act(() => m.d.canal.definirEstado('estudio', 'fechado'))
+    await esperar()
+    expect(vivos(m)).toBe(0)
+    expect(m.d.canal.abertos()).toEqual([])
+    // a reabertura em 5 s consulta o episódio, reabre os dois tópicos e o reconhecimento volta
+    await esperar(5000)
+    await esperar(500)
+    expect(m.d.canal.abertos()).toEqual(['estudio', VIDEO, GESTOS])
+    expect(vivos(m)).toBe(1)
+  })
+
+  test('topico-de-gestos-caido: a queda de gestos:<uid> é tratada como a do vídeo', async () => {
+    const m = montar({ antes: comGestos() })
+    await conectar(m)
+    await esperar(500)
+    expect(vivos(m)).toBe(1)
+    const avaliacoes = m.vezes('dispositivoAtual')
+    act(() => m.d.canal.definirEstado(GESTOS, 'fechado'))
+    await esperar()
+    expect(m.vezes('dispositivoAtual')).toBe(avaliacoes + 1) // perda de canal com episódio: reavalia o dispositivo
+    expect(m.d.canal.abertos()).not.toContain(VIDEO)
+    expect(vivos(m)).toBe(0)
+  })
+
+  test('episodio-novo-tenta-de-novo: sem_suporte fica até o episódio novo (D11)', async () => {
+    const m = montar({ antes: comGestos((d) => (d.reconhecedores.config.iniciar = 'sem_suporte')) })
+    await conectar(m)
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+    m.d.reconhecedores.config.iniciar = 'ok'
+    m.voltarAVer() // voltar a ver não é evento novo
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(1)
+    await mudarEpisodio(m, { id: EP2, modo: 'ao_vivo' })
+    await esperar(500)
+    expect(m.d.reconhecedores.criados).toHaveLength(2)
+    expect(vivos(m)).toBe(1)
   })
 })

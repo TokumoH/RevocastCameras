@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Revogados } from '../../domains/aovivo/mensagens'
+import type { EstadoDoCanal } from '../../domains/aovivo/portas'
 import { criarEmissorDeVideo } from '../../domains/captura/emissor'
+import type { EstadoDosGestos, RespostaDoGesto, SituacaoDosGestos } from '../../domains/captura/gestos'
 import type { CanalDeVideo, FluxoDeVideo } from '../../domains/captura/portas'
 import type { EstadoDoVideo, SinalDaCamera, SinalDaObs, SituacaoDoVideo } from '../../domains/captura/sinais'
+import { GESTOS, type Gesto } from '../../domains/preparacao/gestos'
 import { criarCanalComutavel } from '../canalDeVideoComutavel'
 import { REABRIR_CANAIS_MS } from '../canais'
 import type { Dependencias } from '../dependencias'
 import type { ServicosDoDispositivo } from '../servicos'
-import { acompanharEstudio } from '../useDispositivo'
+import { acompanharEstudio, gestosNaPresenca } from '../useDispositivo'
 import type { DispositivoPareado } from '../useDispositivo'
+import { acompanharGestos, criarCanalDeGestosComutavel } from '../useGestos'
 import { FRASE_SEM_CONEXAO_DIRETA, TEXTO_SEM_TRAVA } from './textosDoVideo'
+import { VideoDoFluxo } from './VideoDoFluxo'
 
 /** Depois de um toque, o status (situação, tela ligada, bateria) fica na tela por 3 s (D7, DES-001 §9). */
 export const STATUS_VISIVEL_MS = 3000
@@ -42,6 +47,31 @@ export const TEXTO_DA_CAMERA = Object.freeze({
   /** Rótulos (leitor de tela) da área de toque do tamanho da tela. */
   ligar: 'Ligar a câmera',
   mostrar: 'Mostrar a situação da câmera',
+  /**
+   * Situação dos gestos no status do toque (PLA-006, D11, D12): `lento` e `sem_suporte` sugerem reconhecer no computador
+   * (DES-001 §4.2); `falhou` lembra que o toque tenta de novo. Fixas: os números de quadros não aparecem aqui.
+   */
+  gestos: Object.freeze({
+    desligados: 'Gestos: desligados',
+    outro_aparelho: 'Gestos: reconhecidos no computador',
+    aguardando_video: 'Gestos: aguardando a câmera',
+    carregando: 'Gestos: carregando o reconhecedor',
+    reconhecendo: 'Gestos: reconhecendo',
+    lento: 'Gestos: o aparelho não aguenta reconhecer gestos. Escolha reconhecer no computador.',
+    sem_suporte: 'Gestos: este aparelho não reconhece gestos. Escolha reconhecer no computador.',
+    falhou: 'Gestos: o reconhecedor falhou. Toque para tentar de novo.',
+  } satisfies Record<EstadoDosGestos, string>),
+  /** O último gesto confirmado (DES-001 §9: "último gesto"): o emoji, há quanto tempo e a resposta da função traduzida. */
+  ultimoGesto: (emoji: string, segundos: number, resposta: string): string => `Último gesto: ${emoji} (há ${segundos} s) · ${resposta}`,
+  respostaDoGesto: Object.freeze({
+    enviado: 'enviado',
+    intervalo: 'aguardando o intervalo',
+    desligados: 'gestos desligados',
+    sem_palco: 'palco ausente',
+    limite: 'limite de gestos atingido',
+    negado: 'recusado',
+    falhou: 'não enviado',
+  } satisfies Record<RespostaDoGesto, string>),
 })
 
 /** Situações que pedem ação de quem está com o celular: a frase fica na tela, e o toque tenta ligar a câmera de novo. */
@@ -58,18 +88,16 @@ interface Vista extends SituacaoDoVideo {
 
 const VISTA_INICIAL: Vista = { estado: 'aguardando_toque', telaLigada: null, bateria: null, temFluxo: false }
 
-/** A prévia: o mesmo fluxo da câmera (sem segundo `getUserMedia`), por `srcObject`, mudo e dentro da página (iPhone). */
-function Previa({ fluxo }: { fluxo: FluxoDeVideo }) {
-  const ref = useRef<HTMLVideoElement>(null)
-  useEffect(() => {
-    const video = ref.current
-    if (video === null) return
-    video.srcObject = fluxo as unknown as MediaStream // o adaptador guarda o `MediaStream` atrás do tipo opaco (D1)
-    return () => {
-      video.srcObject = null
-    }
-  }, [fluxo])
-  return <video ref={ref} className="previa-da-camera" autoPlay muted playsInline />
+/** O último gesto confirmado e a resposta da função (PLA-006, D12); `em` no relógio da rota. */
+interface UltimoGesto {
+  gesto: Gesto
+  resposta: RespostaDoGesto
+  em: number
+}
+
+/** O emoji do gesto, da lista dos 7 (`GESTOS`); nada que venha do servidor. */
+function emojiDoGesto(g: Gesto): string {
+  return GESTOS.find((x) => x.gesto === g)?.emoji ?? ''
 }
 
 /**
@@ -91,6 +119,13 @@ function Previa({ fluxo }: { fluxo: FluxoDeVideo }) {
  *   os sinais dele são descartados por 15 min (`Revogados`).
  * - **Saída:** desmontar e `pagehide` desligam tudo (com o `encerrar`); a página restaurada do cache de navegação
  *   (`pageshow` com `persisted`) recomeça do zero e pede o toque de novo.
+ * - **Gestos (PLA-006, D5, D8, D10–D12; Tarefa 8):** o `acompanharGestos` reconhece sobre o **mesmo** fluxo da câmera
+ *   (`fluxoDaPrevia`, nenhum segundo `getUserMedia`), só com a câmera ligada pelo toque, episódio, o `estudio` aberto e a
+ *   página visível; o `<video>` que lê os quadros fica fora do DOM. O tópico `gestos:<uid>` abre e fecha junto com o de
+ *   vídeo (a mesma regra do banco) e a queda dele é tratada como a do vídeo. A situação é relida no banco a cada
+ *   `gestos_mudaram`, `episodio_ativo_mudou`, `dispositivo_mudou`, volta a `conectado`, volta a ver, toque e câmera ligada
+ *   ou desligada; a página escondida para na hora. A presença leva `gestos` (`gestosNaPresenca`); o toque mostra, por 3 s,
+ *   a situação **do momento do toque** (o toque também tenta de novo, D11) e o último gesto com a resposta da função.
  */
 export function CameraNoAr({
   dispositivo,
@@ -109,6 +144,11 @@ export function CameraNoAr({
   const [statusVisivel, setStatusVisivel] = useState(false)
   const [previa, setPrevia] = useState<FluxoDeVideo | null>(null)
   const [geracao, setGeracao] = useState(0)
+  /** A situação dos gestos no momento do toque (fica a mesma nos 3 s do status). */
+  const [gestosNoToque, setGestosNoToque] = useState<SituacaoDosGestos | null>(null)
+  const [ultimoGesto, setUltimoGesto] = useState<UltimoGesto | null>(null)
+  /** O instante do toque, no relógio da rota (o "há N s" do último gesto). */
+  const [instanteDoToque, setInstanteDoToque] = useState(0)
   const controle = useRef<{ tocar(): void; abrirPrevia(): void; esconderPrevia(): void } | null>(null)
 
   useEffect(() => {
@@ -128,7 +168,8 @@ export function CameraNoAr({
       return cancelar
     }
 
-    const revogados = new Revogados(agora ?? (() => Date.now()))
+    const relogio = agora ?? (() => Date.now())
+    const revogados = new Revogados(relogio)
     const camera = servicos.aparelho.camera()
     const tela = servicos.aparelho.tela()
     const videoDireto = servicos.aparelho.videoDireto()
@@ -139,10 +180,44 @@ export function CameraNoAr({
     /** O `estudio` conectou e não caiu desde então: o canal de vídeo só abre com ele (a reabertura consulta de novo). */
     let estudioAberto = false
     let toqueDado = false
+    /** O último `episodioAtivo()` respondeu com episódio (os gestos só reconhecem com ele e com o `estudio` aberto). */
+    let temEpisodio = false
+    /** A câmera tinha fluxo na última publicação (ligar ou desligar a câmera relê a situação dos gestos). */
+    let tinhaFluxo = false
+    let situacaoDosGestos: SituacaoDosGestos | null = null
 
     setVista({ ...VISTA_INICIAL, estado: situacao.estado })
     setStatusVisivel(false)
     setPrevia(null)
+    setGestosNoToque(null)
+    setUltimoGesto(null)
+
+    // --- gestos (PLA-006, Tarefa 8): o tópico de gestos é ligado por baixo, junto com o de vídeo ---
+    const canalDosGestos = criarCanalDeGestosComutavel()
+    const gestos = acompanharGestos({
+      canal: canalDosGestos.canal,
+      repo: servicos.gestos,
+      reconhecedores: servicos.reconhecedores,
+      fonte: () => {
+        const fluxo = camera.fluxoDaPrevia() // o fluxo já ligado pelo toque: nenhum `getUserMedia` novo (D7 do PLA-005)
+        return fluxo === null ? null : servicos.quadros(fluxo)
+      },
+      condicoes: () => ({
+        episodio: temEpisodio && estudioAberto,
+        video: camera.fluxoDaPrevia() !== null,
+        visivel: document.visibilityState !== 'hidden',
+      }),
+      agora: relogio,
+      agendar,
+      novoId: () => crypto.randomUUID(),
+      aoMudarSituacao: (s) => {
+        situacaoDosGestos = s
+        estudio?.atualizarPresenca()
+      },
+      aoGesto: (g) => {
+        if (vivo) setUltimoGesto({ gesto: g.gesto, resposta: g.resposta, em: g.em })
+      },
+    })
 
     /** Leva a situação à tela e à presença (que só remarca o que mudou, no máximo a cada 10 s). */
     function publicar(): void {
@@ -152,6 +227,10 @@ export function CameraNoAr({
       // a prévia acompanha o fluxo: some com a câmera desligada
       setPrevia((p) => (p === null ? null : fluxo))
       estudio?.atualizarPresenca()
+      if ((fluxo !== null) !== tinhaFluxo) {
+        tinhaFluxo = fluxo !== null
+        gestos.reavaliar() // câmera ligada ou desligada
+      }
     }
 
     const emissor = criarEmissorDeVideo({
@@ -176,16 +255,23 @@ export function CameraNoAr({
 
     function abrirVideo(): void {
       if (videoAberto !== null || encerrado) return
-      const c = servicos.canais(dispositivo.usuarioId).videoDaCamera()
+      const canais = servicos.canais(dispositivo.usuarioId)
+      const c = canais.videoDaCamera()
+      const g = canais.gestos() // a mesma regra do banco que o de vídeo: abre, cai e fecha junto com ele
       videoAberto = c
       comutavel.ligar(c)
-      soltarVideo = c.aoMudarEstado((e) => {
+      canalDosGestos.ligar(g)
+      const aoMudar = (e: EstadoDoCanal) => {
         if (!vivo || videoAberto !== c) return
         if (e === 'fechado' || e === 'negado') void consultarEpisodio(true)
-      })
+      }
+      const soltar = [c.aoMudarEstado(aoMudar), g.aoMudarEstado(aoMudar)]
+      soltarVideo = () => {
+        for (const f of soltar) f()
+      }
     }
 
-    /** Fecha o canal de vídeo **depois** de o emissor ter mandado o que precisava (o `encerrar`). */
+    /** Fecha o canal de vídeo **depois** de o emissor ter mandado o que precisava (o `encerrar`), e o de gestos junto. */
     function fecharVideo(): void {
       soltarVideo?.()
       soltarVideo = null
@@ -194,10 +280,17 @@ export function CameraNoAr({
         .desligar()
         ?.fechar()
         .catch(() => {})
+      void canalDosGestos
+        .desligar()
+        ?.fechar()
+        .catch(() => {})
     }
 
-    /** `perdido`: o canal de vídeo caiu (`fechado`/`negado`); com episódio, é perda de canal como a do `estudio`. */
-    async function consultarEpisodio(perdido = false): Promise<void> {
+    /**
+     * `perdido`: o canal de vídeo (ou o de gestos) caiu (`fechado`/`negado`); com episódio, é perda de canal como a do
+     * `estudio`. `tentarDeNovo`: o episódio mudou (evento novo para os gestos parados, D11).
+     */
+    async function consultarEpisodio(perdido = false, tentarDeNovo = false): Promise<void> {
       const minha = ++consulta
       cancelarNovaConsulta?.()
       cancelarNovaConsulta = null
@@ -205,13 +298,15 @@ export function CameraNoAr({
       try {
         ep = await servicos.palco.episodioAtivo()
       } catch {
-        if (minha === consulta) cancelarNovaConsulta = agendar(() => void consultarEpisodio(perdido), REABRIR_CANAIS_MS)
+        if (minha === consulta) cancelarNovaConsulta = agendar(() => void consultarEpisodio(perdido, tentarDeNovo), REABRIR_CANAIS_MS)
         return
       }
       if (!vivo || encerrado || minha !== consulta) return
+      temEpisodio = ep !== null
       if (ep === null) {
         emissor.definirEpisodio(false) // o `encerrar` sai pelo canal ainda ligado
         fecharVideo()
+        gestos.reavaliar() // sem episódio: desligados na hora, sem consulta
         return
       }
       if (perdido) {
@@ -223,6 +318,7 @@ export function CameraNoAr({
       if (!estudioAberto) return // `estudio` reabrindo (ou o dispositivo em reavaliação): a volta a `conectado` consulta de novo
       abrirVideo()
       emissor.definirEpisodio(true)
+      gestos.reavaliar(tentarDeNovo)
     }
 
     // --- tela ligada e bateria ---
@@ -256,6 +352,7 @@ export function CameraNoAr({
       encerrado = true
       consulta++
       cancelarNovaConsulta?.()
+      gestos.parar() // o worker encerra antes da câmera
       emissor.parar() // `encerrar` pelo canal ainda ligado, conexão fechada, câmera desligada
       fecharVideo()
       estudio?.parar()
@@ -268,7 +365,7 @@ export function CameraNoAr({
       tipo: 'camera',
       dispositivo,
       servicos,
-      presenca: () => ({ tipo: 'camera', dispositivoId: dispositivo.id, obs: null, video: { ...situacao } }),
+      presenca: () => ({ tipo: 'camera', dispositivoId: dispositivo.id, obs: null, video: { ...situacao }, ...gestosNaPresenca(situacaoDosGestos) }),
       marcarRevogado: () => {
         encerrarTudo()
         marcarRevogado()
@@ -278,7 +375,8 @@ export function CameraNoAr({
         estudioAberto = true
         void consultarEpisodio()
       },
-      aoEpisodioMudar: () => void consultarEpisodio(),
+      aoEpisodioMudar: () => void consultarEpisodio(false, true),
+      aoDispositivoMudar: () => gestos.reavaliar(true), // onde reconhecer pode ter mudado (D5)
       aoRevogarOutro: (usuario) => {
         revogados.revogar(usuario)
         emissor.revogarPar(usuario)
@@ -289,6 +387,7 @@ export function CameraNoAr({
         cancelarNovaConsulta?.()
         cancelarNovaConsulta = null
         fecharVideo()
+        gestos.reavaliar() // sem o `estudio`, os gestos param (para o lado seguro) até a reabertura
       },
     })
 
@@ -301,6 +400,8 @@ export function CameraNoAr({
         if (encerrado) return
         cancelarStatus?.()
         setStatusVisivel(true)
+        setGestosNoToque(situacaoDosGestos)
+        setInstanteDoToque(relogio())
         cancelarStatus = agendar(() => {
           cancelarStatus = null
           setStatusVisivel(false)
@@ -311,6 +412,7 @@ export function CameraNoAr({
         if (situacao.telaLigada !== 'travada') void travar()
         if (PEDEM_TOQUE.has(situacao.estado)) void emissor.ligarPeloToque().then(publicar)
         else publicar()
+        gestos.reavaliar(true) // o toque é evento novo para os gestos parados (D11)
       },
       abrirPrevia() {
         const fluxo = camera.fluxoDaPrevia()
@@ -339,8 +441,13 @@ export function CameraNoAr({
     const aoMostrar = (ev: Event) => {
       if ((ev as PageTransitionEvent).persisted && encerrado) setGeracao((g) => g + 1)
     }
+    // a página escondida para os gestos na hora (D11); a volta passa pelo `aoVoltarAVer` (que consulta o episódio)
+    const aoMudarVisibilidade = () => {
+      if (document.visibilityState === 'hidden') gestos.reavaliar()
+    }
     window.addEventListener('pagehide', aoEsconder)
     window.addEventListener('pageshow', aoMostrar)
+    document.addEventListener('visibilitychange', aoMudarVisibilidade)
 
     return () => {
       encerrarTudo()
@@ -349,6 +456,7 @@ export function CameraNoAr({
       soltarVolta()
       window.removeEventListener('pagehide', aoEsconder)
       window.removeEventListener('pageshow', aoMostrar)
+      document.removeEventListener('visibilitychange', aoMudarVisibilidade)
       for (const c of [...cancelamentos]) c()
     }
   }, [dispositivo, servicos, marcarRevogado, aoVoltarAVer, agora, geracao])
@@ -358,6 +466,8 @@ export function CameraNoAr({
   const cor = PROBLEMAS.has(vista.estado) ? 'rosa' : vista.estado === 'conectado' ? 'ciano' : 'cinza'
   const fraseVisivel = PERMANENTES.has(vista.estado) || statusVisivel || previa !== null
   const comStatus = statusVisivel || previa !== null
+  // gestos no status: a situação do toque, menos `desligados` sem gesto nenhum (a tela preta fica como na E4)
+  const comGestos = comStatus && gestosNoToque !== null && (gestosNoToque.estado !== 'desligados' || ultimoGesto !== null)
 
   return (
     <main className="tela-preta">
@@ -383,6 +493,16 @@ export function CameraNoAr({
           </p>
         )}
         {comStatus && vista.bateria !== null && <p className="status-da-camera">{TEXTO_DA_CAMERA.bateria(Math.round(vista.bateria * 100))}</p>}
+        {comGestos && <p className="status-dos-gestos">{TEXTO_DA_CAMERA.gestos[gestosNoToque.estado]}</p>}
+        {comStatus && ultimoGesto !== null && (
+          <p className="status-dos-gestos">
+            {TEXTO_DA_CAMERA.ultimoGesto(
+              emojiDoGesto(ultimoGesto.gesto),
+              Math.max(0, Math.round((instanteDoToque - ultimoGesto.em) / 1000)),
+              TEXTO_DA_CAMERA.respostaDoGesto[ultimoGesto.resposta],
+            )}
+          </p>
+        )}
         {vista.telaLigada === 'sem_trava' && previa === null && (
           <div className="status-da-camera status-da-camera--instrucoes">
             <p>{TEXTO_DA_CAMERA.semTrava.titulo}</p>
@@ -392,7 +512,7 @@ export function CameraNoAr({
         )}
         {previa !== null ? (
           <>
-            <Previa fluxo={previa} />
+            <VideoDoFluxo fluxo={previa} className="previa-da-camera" />
             <button type="button" className="botao-da-camera" onClick={() => controle.current?.esconderPrevia()}>
               {TEXTO_DA_CAMERA.esconder}
             </button>

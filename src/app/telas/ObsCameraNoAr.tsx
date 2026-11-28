@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Revogados } from '../../domains/aovivo/mensagens'
+import type { EstadoDoCanal } from '../../domains/aovivo/portas'
+import type { EstadoDosGestos, SituacaoDosGestos } from '../../domains/captura/gestos'
 import type { CanalDeVideo, FluxoDeVideo } from '../../domains/captura/portas'
 import { criarReceptorDeVideo } from '../../domains/captura/receptor'
 import type { EstadoDoVideo, SinalDaCamera, SinalDaObs, SituacaoDoVideo } from '../../domains/captura/sinais'
@@ -8,9 +10,11 @@ import { SELO_VISIVEL_MS } from '../../domains/obs/saida'
 import { criarCanalComutavel } from '../canalDeVideoComutavel'
 import { REABRIR_CANAIS_MS, esperaDaReabertura } from '../canais'
 import type { ServicosDoDispositivo } from '../servicos'
-import { acompanharEstudio } from '../useDispositivo'
+import { acompanharEstudio, gestosNaPresenca } from '../useDispositivo'
 import type { DispositivoPareado } from '../useDispositivo'
+import { acompanharGestos, criarCanalDeGestosComutavel } from '../useGestos'
 import type { GuardaDaRota } from './TelaDeDispositivo'
+import { VideoDoFluxo } from './VideoDoFluxo'
 
 /** As situações que o `/obs/camera` pode ter: as do receptor e a da Fonte sem WebRTC (publicada pela rota, VER-052). */
 type EstadoDaObsCamera = 'aguardando_episodio' | 'aguardando_par' | 'conectando' | 'conectado' | 'sem_conexao_direta' | 'sinal_grande' | 'sem_video_direto'
@@ -27,8 +31,24 @@ const FRASES_DO_SELO: Readonly<Record<EstadoDaObsCamera, string>> = Object.freez
   sem_video_direto: 'Câmera do OBS · esta Fonte não faz vídeo direto (WebRTC)',
 })
 
+/** A situação dos gestos no selo (PLA-006, D12; Tarefa 8): só aqui, nunca na Fonte fora do selo. */
+const FRASES_DOS_GESTOS: Readonly<Record<EstadoDosGestos, string>> = Object.freeze({
+  desligados: 'Gestos · desligados',
+  outro_aparelho: 'Gestos · reconhecidos no celular',
+  aguardando_video: 'Gestos · aguardando o vídeo',
+  carregando: 'Gestos · carregando o reconhecedor',
+  reconhecendo: 'Gestos · reconhecendo',
+  lento: 'Gestos · lento neste computador',
+  sem_suporte: 'Gestos · sem suporte nesta Fonte',
+  falhou: 'Gestos · o reconhecedor falhou',
+})
+
 /** Frases fixas do selo do `/obs/camera` (tecla `s`, 5 s; D8); o rótulo do dispositivo vai como texto do React. */
-export const TEXTO_DA_OBS_CAMERA = Object.freeze({ ...FRASES_DO_SELO, pareado: (rotulo: string): string => `Pareado como ${rotulo}` })
+export const TEXTO_DA_OBS_CAMERA = Object.freeze({
+  ...FRASES_DO_SELO,
+  pareado: (rotulo: string): string => `Pareado como ${rotulo}`,
+  gestos: FRASES_DOS_GESTOS,
+})
 
 /** A frase do selo para a situação; as do lado da câmera (toque, permissão...) nunca chegam aqui e valem "aguardando a câmera". */
 function fraseDoSelo(e: EstadoDoVideo): string {
@@ -40,20 +60,8 @@ interface Vista {
   /** O fluxo recebido, só com a conexão em `conectado` (o receptor o retira ao sair dele; D3, D8). */
   fluxo: FluxoDeVideo | null
   selo: boolean
-}
-
-/** O vídeo recebido: por `srcObject` (nunca por URL), mudo, com reprodução automática e dentro da página. */
-function VideoRecebido({ fluxo }: { fluxo: FluxoDeVideo }) {
-  const ref = useRef<HTMLVideoElement>(null)
-  useEffect(() => {
-    const video = ref.current
-    if (video === null) return
-    video.srcObject = fluxo as unknown as MediaStream // o adaptador guarda o `MediaStream` atrás do tipo opaco (D1)
-    return () => {
-      video.srcObject = null
-    }
-  }, [fluxo])
-  return <video ref={ref} className="video-da-obs-camera" autoPlay muted playsInline />
+  /** A situação dos gestos neste computador (só no selo); `null` antes da primeira. */
+  gestos: SituacaoDosGestos | null
 }
 
 /**
@@ -78,6 +86,12 @@ function VideoRecebido({ fluxo }: { fluxo: FluxoDeVideo }) {
  * - **Revogação:** a própria → para tudo antes da tela de revogado (que só aparece com a saída parada); a do par (a
  *   câmera) → o receptor fecha a conexão com ela, e os sinais dela são descartados por 15 min (`Revogados`).
  * - **Sem WebRTC:** a situação fica em `sem_video_direto` (selo e presença), e o canal de vídeo não abre.
+ * - **Gestos no computador (PLA-006, D5, D8, D11, D12; Tarefa 8):** com `reconhecer_no = 'computador'` (o
+ *   `reconhecer_aqui` da `situacao_dos_gestos()`), o `acompanharGestos` reconhece sobre o fluxo **recebido**, só com o vídeo
+ *   em `conectado`, episódio, o `estudio` aberto e a Fonte visível (`visibilitychange`; o comportamento real do CEF fora da
+ *   cena no ar fica para o responsável, F18). O `<video>` que lê os quadros fica fora do DOM e nada é desenhado: a
+ *   situação só aparece no selo da tecla `s`, pela **mesma** guarda da rota. O tópico `gestos:<uid>` abre e fecha junto
+ *   com o de vídeo (a mesma regra do banco), e a queda dele é tratada como a do vídeo. A presença leva `gestos`.
  */
 export function ObsCameraNoAr({
   dispositivo,
@@ -91,7 +105,7 @@ export function ObsCameraNoAr({
   /** A guarda da saída da rota, a mesma da `SoComSaidaParada` (VER-056, N2): os eventos de saída e as releituras vêm dela. */
   guarda: GuardaDaRota
 }): ReactNode {
-  const [vista, setVista] = useState<Vista>({ estado: 'aguardando_episodio', fluxo: null, selo: false })
+  const [vista, setVista] = useState<Vista>({ estado: 'aguardando_episodio', fluxo: null, selo: false, gestos: null })
 
   useEffect(() => {
     let vivo = true
@@ -121,8 +135,35 @@ export function ObsCameraNoAr({
     let negacoes = 0
     /** O tópico foi negado com episódio e espera a reabertura (um evento reabre na hora). */
     let videoNegado = false
+    /** O último `episodioAtivo()` respondeu com episódio; o fluxo recebido (só em `conectado`) é a fonte dos quadros. */
+    let temEpisodio = false
+    let fluxoRecebido: FluxoDeVideo | null = null
+    let situacaoDosGestos: SituacaoDosGestos | null = null
 
-    setVista({ estado: situacao.estado, fluxo: null, selo: false })
+    setVista({ estado: situacao.estado, fluxo: null, selo: false, gestos: null })
+
+    // --- gestos (PLA-006, Tarefa 8): o tópico de gestos é ligado por baixo, junto com o de vídeo ---
+    const canalDosGestos = criarCanalDeGestosComutavel()
+    const gestos = acompanharGestos({
+      canal: canalDosGestos.canal,
+      repo: servicos.gestos,
+      reconhecedores: servicos.reconhecedores,
+      fonte: () => (fluxoRecebido === null ? null : servicos.quadros(fluxoRecebido)),
+      condicoes: () => ({
+        episodio: temEpisodio && estudioAberto,
+        video: situacao.estado === 'conectado' && fluxoRecebido !== null,
+        visivel: document.visibilityState !== 'hidden',
+      }),
+      agora: () => Date.now(),
+      agendar,
+      novoId: () => crypto.randomUUID(),
+      aoMudarSituacao: (s) => {
+        situacaoDosGestos = s
+        if (vivo) setVista((v) => ({ ...v, gestos: s }))
+        estudio?.atualizarPresenca()
+      },
+      aoGesto: () => {}, // no computador nada é mostrado: a confirmação aparece no `/controle` e no painel (D6)
+    })
 
     /** Leva a situação ao selo e à presença (que só remarca o que mudou, no máximo a cada 10 s). */
     function publicar(): void {
@@ -140,11 +181,15 @@ export function ObsCameraNoAr({
       aoMudarSituacao: (e) => {
         if (!videoDireto) return // o receptor nunca recebe oferta sem WebRTC; a causa fica na situação
         if (e === 'conectado') negacoes = 0 // o par valeu: a próxima negação recomeça a espera de 5 s
+        const mudouOVideo = (situacao.estado === 'conectado') !== (e === 'conectado')
         situacao.estado = e
         publicar()
+        if (mudouOVideo) gestos.reavaliar() // vídeo entrou em `conectado` ou saiu dele
       },
       aoVideo: (fluxo) => {
+        fluxoRecebido = fluxo
         if (vivo) setVista((v) => ({ ...v, fluxo }))
+        gestos.reavaliar()
       },
     })
 
@@ -156,10 +201,13 @@ export function ObsCameraNoAr({
 
     function abrirVideo(): void {
       if (videoAberto !== null || encerrado) return
-      const c = servicos.canais(dispositivo.usuarioId).videoDaObs()
+      const canais = servicos.canais(dispositivo.usuarioId)
+      const c = canais.videoDaObs()
+      const g = canais.gestos() // a mesma regra do banco que o de vídeo (o par não revogado): abre, cai e fecha junto
       videoAberto = c
       comutavel.ligar(c)
-      soltarVideo = c.aoMudarEstado((e) => {
+      canalDosGestos.ligar(g)
+      const aoMudar = (e: EstadoDoCanal) => {
         if (!vivo || videoAberto !== c) return
         if (e === 'negado') {
           // o par deixou de valer: o vídeo sai da Fonte antes de qualquer consulta (VER-056, I1)
@@ -167,10 +215,14 @@ export function ObsCameraNoAr({
           fecharVideo()
           void consultarEpisodio('negado')
         } else if (e === 'fechado') void consultarEpisodio('fechado')
-      })
+      }
+      const soltar = [c.aoMudarEstado(aoMudar), g.aoMudarEstado(aoMudar)]
+      soltarVideo = () => {
+        for (const f of soltar) f()
+      }
     }
 
-    /** Fecha o canal de vídeo **depois** de o receptor ter mandado o que precisava (o `encerrar` do `parar`). */
+    /** Fecha o canal de vídeo **depois** de o receptor ter mandado o que precisava (o `encerrar` do `parar`), e o de gestos junto. */
     function fecharVideo(): void {
       soltarVideo?.()
       soltarVideo = null
@@ -179,13 +231,18 @@ export function ObsCameraNoAr({
         .desligar()
         ?.fechar()
         .catch(() => {})
+      void canalDosGestos
+        .desligar()
+        ?.fechar()
+        .catch(() => {})
     }
 
     /**
      * `perdido`: o canal de vídeo caiu. `fechado` com episódio é perda de canal como a do `estudio`; `negado` com episódio
-     * espera a reabertura crescente, sem tocar no `estudio` (VER-056, I1).
+     * espera a reabertura crescente, sem tocar no `estudio` (VER-056, I1). `tentarDeNovo`: o episódio mudou (evento novo
+     * para os gestos parados, D11).
      */
-    async function consultarEpisodio(perdido: 'fechado' | 'negado' | null = null): Promise<void> {
+    async function consultarEpisodio(perdido: 'fechado' | 'negado' | null = null, tentarDeNovo = false): Promise<void> {
       const minha = ++consulta
       cancelarNovaConsulta?.()
       cancelarNovaConsulta = null
@@ -194,15 +251,17 @@ export function ObsCameraNoAr({
       try {
         ep = await servicos.palco.episodioAtivo()
       } catch {
-        if (minha === consulta) cancelarNovaConsulta = agendar(() => void consultarEpisodio(perdido), REABRIR_CANAIS_MS)
+        if (minha === consulta) cancelarNovaConsulta = agendar(() => void consultarEpisodio(perdido, tentarDeNovo), REABRIR_CANAIS_MS)
         return
       }
       if (!vivo || encerrado || minha !== consulta) return
+      temEpisodio = ep !== null
       if (ep === null) {
         receptor.definirEpisodio(false) // fecha a conexão e limpa o vídeo
         fecharVideo()
         negacoes = 0
         videoNegado = false
+        gestos.reavaliar() // sem episódio: desligados na hora, sem consulta
         return
       }
       if (perdido === 'negado') {
@@ -220,6 +279,7 @@ export function ObsCameraNoAr({
       if (!estudioAberto) return // `estudio` reabrindo: a volta a `conectado` consulta de novo
       abrirVideo()
       receptor.definirEpisodio(true)
+      gestos.reavaliar(tentarDeNovo)
     }
 
     // --- selo (D8): tecla `s`, 5 s, só com a saída parada e o status conhecido ---
@@ -267,6 +327,7 @@ export function ObsCameraNoAr({
       encerrado = true
       consulta++
       cancelarNovaConsulta?.()
+      gestos.parar() // o worker encerra antes do vídeo
       receptor.parar() // `encerrar` pelo canal ainda ligado (se ligado), conexão fechada, vídeo limpo
       fecharVideo()
       estudio?.parar()
@@ -277,7 +338,7 @@ export function ObsCameraNoAr({
       tipo: 'obs_camera',
       dispositivo,
       servicos,
-      presenca: () => ({ tipo: 'obs_camera', dispositivoId: dispositivo.id, obs: null, video: { ...situacao } }),
+      presenca: () => ({ tipo: 'obs_camera', dispositivoId: dispositivo.id, obs: null, video: { ...situacao }, ...gestosNaPresenca(situacaoDosGestos) }),
       marcarRevogado: () => {
         encerrarTudo()
         marcarRevogado()
@@ -287,9 +348,10 @@ export function ObsCameraNoAr({
         estudioAberto = true
         void consultarEpisodio()
       },
-      aoEpisodioMudar: () => void consultarEpisodio(),
+      aoEpisodioMudar: () => void consultarEpisodio(null, true),
       aoDispositivoMudar: () => {
         if (videoNegado) void consultarEpisodio() // a câmera pode ter sido pareada de novo: reabre já
+        gestos.reavaliar(true) // onde reconhecer pode ter mudado (D5)
       },
       aoRevogarOutro: (usuario) => {
         revogados.revogar(usuario)
@@ -302,6 +364,7 @@ export function ObsCameraNoAr({
         cancelarNovaConsulta?.()
         cancelarNovaConsulta = null
         fecharVideo()
+        gestos.reavaliar() // sem o `estudio`, os gestos param (para o lado seguro) até a reabertura
       },
     })
 
@@ -312,12 +375,16 @@ export function ObsCameraNoAr({
     const soltarReleitura = guarda.aoReler(() => {
       if (vivo) void conferirSaidaComSelo() // depois de a guarda contar a releitura
     })
+    // a Fonte escondida para os gestos e a volta recomeça (D11; o CEF real, F18); o `/obs/camera` não tem `aoVoltarAVer`
+    const aoMudarVisibilidade = () => gestos.reavaliar()
     window.addEventListener('keydown', aoTeclar)
+    document.addEventListener('visibilitychange', aoMudarVisibilidade)
 
     return () => {
       encerrarTudo()
       vivo = false
       window.removeEventListener('keydown', aoTeclar)
+      document.removeEventListener('visibilitychange', aoMudarVisibilidade)
       soltarSaida()
       soltarReleitura()
       for (const c of [...cancelamentos]) c()
@@ -326,11 +393,12 @@ export function ObsCameraNoAr({
 
   return (
     <div className="obs-camera-no-ar">
-      {vista.fluxo !== null && <VideoRecebido fluxo={vista.fluxo} />}
+      {vista.fluxo !== null && <VideoDoFluxo fluxo={vista.fluxo} className="video-da-obs-camera" />}
       {vista.selo && (
         <p className="selo-do-palco" role="status">
           <span>{TEXTO_DA_OBS_CAMERA.pareado(dispositivo.rotulo)}</span>
           <span>{fraseDoSelo(vista.estado)}</span>
+          {vista.gestos !== null && <span>{FRASES_DOS_GESTOS[vista.gestos.estado]}</span>}
         </p>
       )}
     </div>

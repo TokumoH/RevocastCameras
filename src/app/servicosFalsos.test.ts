@@ -264,9 +264,10 @@ describe('falsos dos gestos (E5)', () => {
     // repositório dos gestos do dispositivo: situação programável, envios anotados, resposta programável
     const d = criarFalsosDeDispositivo()
     expect(d.servicos.gestos).toBe(d.gestos.repo)
-    expect(await d.servicos.gestos.situacao()).toEqual({ ligados: true, reconhecerAqui: true })
-    d.gestos.situacao.ligados = false
+    // desde a Tarefa 8, desligados por padrão (o padrão do banco, `gestos_ligados default false`)
     expect(await d.servicos.gestos.situacao()).toEqual({ ligados: false, reconhecerAqui: true })
+    d.gestos.situacao.ligados = true
+    expect(await d.servicos.gestos.situacao()).toEqual({ ligados: true, reconhecerAqui: true })
     expect(await d.servicos.gestos.enviar({ id: GESTO_ID, gesto: 'Victory' })).toBe('enviado')
     d.gestos.responderCom(async () => 'intervalo')
     expect(await d.servicos.gestos.enviar({ id: GESTO_ID, gesto: 'Victory' })).toBe('intervalo')

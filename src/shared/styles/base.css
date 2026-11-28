@@ -513,6 +513,9 @@ html.palco { color-scheme: light; }
 .ponto-da-camera--rosa { background: var(--pink); }
 .status-da-camera { font-size: 15px; line-height: 1.4; }
 .status-da-camera--instrucoes { display: grid; gap: 6px; text-align: left; }
+/* gestos no status do toque (E5, Tarefa 8; PLA-006, D12): a situação e o último gesto, como o resto do status; a cor é a
+   da tela preta (sem cor própria), e a frase longa (`lento`, `sem_suporte`) quebra pela regra da coluna em 320 px */
+.status-dos-gestos { font-size: 15px; line-height: 1.4; }
 .botao-da-camera {
   min-width: 44px;
   min-height: 44px;

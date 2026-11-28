@@ -938,6 +938,9 @@ export function criarFalsosDeDispositivo(
   // E5 (PLA-006, Tarefa 4): os mesmos falsos do domínio que provam o laço (`captura/falsos.ts`); o reconhecedor, pelo
   // relógio do teste (`setTimeout`, que os relógios falsos do Vitest controlam), porque o worker do MediaPipe não roda no jsdom
   const gestos = criarRepoDosGestosFalso()
+  // E5 (Tarefa 8): os gestos começam desligados, como `episodios.gestos_ligados` (padrão `false` desde a fundação) e o
+  // episódio encerrado; o teste que reconhece liga (`gestos.situacao.ligados = true`)
+  gestos.situacao.ligados = false
   const reconhecedores = criarReconhecedoresFalsos((f, ms) => {
     const t = setTimeout(f, ms)
     return () => clearTimeout(t)
