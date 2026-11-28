@@ -171,3 +171,130 @@ describe('versão do build (PLA-007, D7, F3; revisão 1, I8; Tarefa 4)', () => {
     for (const v of ['ABC1234', 'abc12345', '<script>', '', 1234567, null, undefined, { versao: 'abc1234' }]) expect(versaoDaPagina(v), String(v)).toBe('local')
   })
 })
+
+/**
+ * CSP e cabeçalhos de segurança do deploy (PLA-007, D12, F4–F6; Tarefa 7; VER-076). O `vercel.json` é lido como texto e
+ * a política é dividida em diretivas (`;`) e fontes (espaços), como o navegador a lê. O hash do único `<script>` em linha
+ * do `index.html` é recalculado aqui (SHA-256 em base64 do texto exato entre as marcas, com `crypto.subtle`): mudar o script
+ * sem atualizar a CSP reprova.
+ */
+type Diretivas = Map<string, string[]>
+function lerCsp(valor: string): Diretivas {
+  const diretivas: Diretivas = new Map()
+  for (const parte of valor.split(';')) {
+    const [nome, ...fontes] = parte.trim().split(/\s+/).filter(Boolean)
+    if (!nome) continue
+    // diretiva repetida: o navegador ignora a segunda, então o teste recusa (o que está escrito tem de ser o que vale)
+    expect(diretivas.has(nome.toLowerCase()), `diretiva repetida: ${nome}`).toBe(false)
+    diretivas.set(nome.toLowerCase(), fontes)
+  }
+  return diretivas
+}
+const regraDeTudo = async () => (await lerVercel()).headers?.find((h) => h.source === '/(.*)')
+const valorDe = (cabecalhos: Cabecalho[] | undefined, chave: string) => cabecalhos?.filter((c) => c.key.toLowerCase() === chave.toLowerCase()).map((c) => c.value)
+const cspDoVercel = async () => {
+  const valores = valorDe((await regraDeTudo())?.headers, 'Content-Security-Policy') ?? []
+  expect(valores).toHaveLength(1)
+  return lerCsp(valores[0])
+}
+
+/** O texto exato do único `<script>` em linha (sem atributos) do `index.html`. */
+async function scriptEmLinhaDoIndex(html?: string): Promise<string> {
+  const texto = html ?? (await lerArquivoDoRepositorio('index.html'))
+  const emLinha = [...texto.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])
+  expect(emLinha).toHaveLength(1)
+  // nenhum outro script sem `src` (com atributos) escaparia da conta acima
+  expect([...texto.matchAll(/<script\b[^>]*>/g)].filter((m) => !/\bsrc=/.test(m[0])).length).toBe(1)
+  return emLinha[0]
+}
+async function sha256Base64(texto: string): Promise<string> {
+  // o `crypto.subtle` global (Node e Vitest), sem import de `node:crypto` (revisão da T7, N3); bytes em UTF-8, como o navegador
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto)))
+  return btoa(String.fromCharCode(...bytes))
+}
+
+describe('CSP e cabeçalhos de segurança (PLA-007, D12; Tarefa 7; VER-076)', () => {
+  test('csp-presente: CSP, nosniff e Referrer-Policy em /(.*), que vale para as rotas da SPA e para /assets/ (worker); o cache de /assets/ continua', async () => {
+    const regra = await regraDeTudo()
+    expect(regra).toBeDefined()
+    expect(valorDe(regra?.headers, 'Content-Security-Policy')).toHaveLength(1)
+    expect(valorDe(regra?.headers, 'X-Content-Type-Options')).toEqual(['nosniff'])
+    expect(valorDe(regra?.headers, 'Referrer-Policy')).toEqual(['same-origin'])
+    // a fonte casa o caminho pedido (antes da rewrite, F5): rotas da SPA, o index e o script do worker em /assets/
+    const fonte = fonteDaVercelParaRegExp('/(.*)')
+    for (const caminho of ['/', '/painel', '/controle', '/obs/palco', '/obs/camera', '/camera', '/entrar', '/index.html', '/assets/reconhecedor.worker-abc.js', '/licencas/NOTICE.txt'])
+      expect(fonte.test(caminho), caminho).toBe(true)
+    // nenhuma outra regra repete um desses cabeçalhos (duas CSPs seriam somadas pelo navegador; dois valores, ambíguos)
+    const { headers = [] } = await lerVercel()
+    for (const chave of ['content-security-policy', 'x-content-type-options', 'referrer-policy'])
+      expect(headers.filter((h) => h.headers.some((c) => c.key.toLowerCase() === chave)).map((h) => h.source), chave).toEqual(['/(.*)'])
+    // o cache imutável de /assets/ continua só lá (o cache-so-em-assets confere o resto)
+    expect(headers.find((h) => h.source === '/assets/(.*)')?.headers).toEqual([{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }])
+    // as diretivas são exatamente as da D12 (o hash é conferido pelo csp-com-o-hash-do-script)
+    const csp = await cspDoVercel()
+    const semHash = new Map([...csp].map(([n, f]) => [n, f.map((x) => (/^'sha256-/.test(x) ? "'sha256-…'" : x))]))
+    expect(Object.fromEntries(semHash)).toEqual({
+      'default-src': ["'self'"],
+      'script-src': ["'self'", "'sha256-…'", "'wasm-unsafe-eval'"],
+      'worker-src': ["'self'"],
+      'connect-src': ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'ws://127.0.0.1:*', 'blob:'],
+      'img-src': ["'self'", 'data:', 'blob:', 'https://*.supabase.co'],
+      'media-src': ["'self'", 'blob:', 'https://*.supabase.co'],
+      'style-src': ["'self'", 'https://fonts.googleapis.com'],
+      'font-src': ['https://fonts.gstatic.com'],
+      'object-src': ["'none'"],
+      'base-uri': ["'none'"],
+      'form-action': ["'self'"],
+      'frame-ancestors': ["'none'"],
+    })
+  })
+
+  test("csp-sem-unsafe: script-src sem 'unsafe-inline' nem 'unsafe-eval'; nenhum * ou esquema solto; object-src, base-uri e frame-ancestors 'none'; nenhuma telemetria", async () => {
+    const csp = await cspDoVercel()
+    const script = csp.get('script-src') ?? []
+    expect(script).toContain("'self'")
+    for (const proibida of ["'unsafe-inline'", "'unsafe-eval'", "'unsafe-hashes'", "'strict-dynamic'"]) expect(script, proibida).not.toContain(proibida)
+    // e em nenhuma outra diretiva (o style-src também não precisa: o React escreve estilo pelo CSSOM, D12)
+    for (const [nome, fontes] of csp) {
+      for (const f of fontes) {
+        expect(["'unsafe-inline'", "'unsafe-eval'"], `${nome} ${f}`).not.toContain(f.toLowerCase())
+        // `*` solto, `https:`/`http:`/`ws:`/`wss:` solto ou curinga de domínio inteiro (`https://*`) liberariam qualquer origem
+        expect(/^(\*|https?:|wss?:|[a-z]+:\/\/\*(:\*)?)$/i.test(f), `${nome} ${f}`).toBe(false)
+        // nenhum domínio de telemetria do MediaPipe (F6 do PLA-006: odml.pa.googleapis.com) nem o googleapis inteiro
+        expect(/odml|\*\.googleapis\.com|\.pa\.googleapis/i.test(f), `${nome} ${f}`).toBe(false)
+      }
+    }
+    expect(csp.get('default-src')).toEqual(["'self'"])
+    expect(csp.get('object-src')).toEqual(["'none'"])
+    expect(csp.get('base-uri')).toEqual(["'none'"])
+    expect(csp.get('frame-ancestors')).toEqual(["'none'"])
+  })
+
+  test('csp-com-o-hash-do-script: o SHA-256 do único <script> em linha do index.html está em script-src (e é o único hash)', async () => {
+    const script = await scriptEmLinhaDoIndex()
+    const hash = `'sha256-${await sha256Base64(script)}'`
+    const fontes = (await cspDoVercel()).get('script-src') ?? []
+    expect(fontes).toContain(hash)
+    expect(fontes.filter((f) => /^'sha(256|384|512)-/.test(f))).toEqual([hash])
+    // o cálculo pega o texto exato: uma letra a mais no script muda o hash (o mesmo método da sabotagem do Passo 5)
+    const html = await lerArquivoDoRepositorio('index.html')
+    const mudado = await scriptEmLinhaDoIndex(html.replace("'/obs/palco'", "'/obs/palcO'"))
+    expect(`'sha256-${await sha256Base64(mudado)}'`).not.toBe(hash)
+  })
+
+  test('csp-cobre-as-origens: connect-src com o Supabase (https e wss), o obs-websocket local e blob:; estilos e fontes só da origem e do Google Fonts', async () => {
+    const csp = await cspDoVercel()
+    const connect = csp.get('connect-src') ?? []
+    for (const origem of ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'ws://127.0.0.1:*', 'blob:']) expect(connect, origem).toContain(origem)
+    // o worker importa o próprio script e o carregador de /assets/ (script-src 'self') e compila o WASM ('wasm-unsafe-eval', F4)
+    expect(csp.get('script-src')).toContain("'wasm-unsafe-eval'")
+    expect(csp.get('worker-src')).toEqual(["'self'"])
+    // fora da própria origem, só o Google Fonts (D12; a hospedagem das fontes é decisão do responsável)
+    expect((csp.get('style-src') ?? []).filter((f) => f !== "'self'")).toEqual(['https://fonts.googleapis.com'])
+    expect((csp.get('font-src') ?? []).filter((f) => f !== "'self'")).toEqual(['https://fonts.gstatic.com'])
+    // as mesmas origens que o index.html carrega (o <link> das fontes e os preconnect)
+    const html = await lerArquivoDoRepositorio('index.html')
+    const externas = [...html.matchAll(/https:\/\/[a-z0-9.-]+/g)].map((m) => m[0])
+    expect([...new Set(externas)].sort()).toEqual(['https://fonts.googleapis.com', 'https://fonts.gstatic.com'])
+  })
+})
