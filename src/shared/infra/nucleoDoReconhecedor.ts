@@ -37,6 +37,11 @@ export interface DependenciasDoNucleo {
   revogarUrlDeBlob(u: string): void
   /** `() => import('@mediapipe/tasks-vision')` no worker; falso no teste. */
   carregarTarefas(): Promise<TarefasDoMediapipe>
+  /**
+   * Um quadro pequeno e vazio, criado no worker, para o quadro de prova de cada delegado (VER-067, I1/A1); no worker,
+   * `createImageBitmap(new ImageData(64, 64))`. Nenhum quadro da câmera: só pixels zerados.
+   */
+  criarQuadroDeProva(): Promise<ImageBitmap>
   /** Relógio do `ms` da leitura; padrão `performance.now()`. */
   agora?: () => number
 }
@@ -50,6 +55,12 @@ export interface NucleoDoReconhecedor {
 }
 
 const SEM_LEITURA: LeituraDoGesto = Object.freeze({ gesto: null, confianca: 0, ms: 0 })
+
+/**
+ * O tempo do quadro de prova (VER-067, I1/A1). O `recognizeForVideo` exige tempos crescentes (F8): os quadros reais vêm
+ * com o `performance.now()` da página, sempre maior que zero, e cada delegado tem o seu reconhecedor (o tempo recomeça).
+ */
+const TEMPO_DA_PROVA = 0
 
 /** O melhor candidato do resultado: a maior pontuação (finita, de 0 a 1) entre todas as categorias; `None`, um nome fora dos 7 ou abaixo de `CONFIANCA_MINIMA` → gesto `null`. */
 function lerResultado(resultado: unknown, ms: number): LeituraDoGesto {
@@ -84,7 +95,11 @@ function fecharQuadro(q: ImageBitmap): void {
  * 2. busca o WASM e o modelo pelo `escopo.fetch` já guardado;
  * 3. confere o SHA-256 dos dois (diferente ou `digest` que rejeita → `integridade`, nada do MediaPipe roda);
  * 4. só então `carregarTarefas()` e `createFromOptions` com o WASM como `blob:` de tipo `application/wasm` (N12) e o
- *    modelo conferido como `modelAssetBuffer` (F5); `delegate: 'GPU'` e, se falhar, `'CPU'` uma vez; os dois → `sem_suporte`.
+ *    modelo conferido como `modelAssetBuffer` (F5); `delegate: 'GPU'` e, se falhar, `'CPU'` uma vez; os dois → `sem_suporte`;
+ * 5. o `ok` só depois de um **quadro de prova** (um quadro vazio de 64×64, tempo 0) reconhecido sem lançar pelo delegado
+ *    criado: o `createFromOptions` resolvido não prova que o grafo roda (a CPU sem WebGL2 no worker carrega e lança
+ *    `activeTexture` em todo quadro; t9/cpu1). Prova que lança (ou quadro que não nasce) → `close()` e o próximo delegado;
+ *    nenhum que prove → `sem_suporte`, que já sugere reconhecer no computador (D11; VER-067, I1/A1).
  *
  * Antes de cada `createFromOptions`, o núcleo importa o carregador pelo `self.import` guardado e põe o `ModuleFactory`
  * dele no escopo: o `Wh` do MediaPipe apaga `self.ModuleFactory` depois de criar o módulo, e um módulo ES já importado não
@@ -159,7 +174,33 @@ export function criarNucleoDoReconhecedor(d: DependenciasDoNucleo): NucleoDoReco
     }
   }
 
-  /** GPU e, se falhar, CPU uma vez, com o `ModuleFactory` devolvido antes de cada tentativa. */
+  /** O quadro de prova no reconhecedor recém-criado: `true` só se o grafo reconheceu sem lançar (o quadro é fechado sempre). */
+  async function provar(candidato: ReconhecedorDoMediapipe): Promise<boolean> {
+    let q: ImageBitmap
+    try {
+      q = await d.criarQuadroDeProva()
+    } catch {
+      return false
+    }
+    try {
+      candidato.recognizeForVideo(q, TEMPO_DA_PROVA)
+      return true
+    } catch {
+      return false
+    } finally {
+      fecharQuadro(q)
+    }
+  }
+
+  function fecharReconhecedor(r: ReconhecedorDoMediapipe): void {
+    try {
+      r.close()
+    } catch {
+      /* o terminate solta o resto */
+    }
+  }
+
+  /** GPU e, se falhar (na criação ou no quadro de prova), CPU uma vez, com o `ModuleFactory` devolvido antes de cada tentativa. */
   async function criarComDelegado(
     tarefas: TarefasDoMediapipe,
     fileset: { wasmLoaderPath: string; wasmBinaryPath: string },
@@ -171,12 +212,17 @@ export function criarNucleoDoReconhecedor(d: DependenciasDoNucleo): NucleoDoReco
       } catch {
         return 'outro'
       }
+      let candidato: ReconhecedorDoMediapipe
       try {
-        reconhecedor = await tarefas.GestureRecognizer.createFromOptions(fileset, opcoes(delegate, bytesDoModelo))
-        return 'ok'
+        candidato = await tarefas.GestureRecognizer.createFromOptions(fileset, opcoes(delegate, bytesDoModelo))
       } catch {
         continue
       }
+      if (await provar(candidato)) {
+        reconhecedor = candidato
+        return 'ok'
+      }
+      fecharReconhecedor(candidato)
     }
     return 'sem_suporte'
   }

@@ -8,6 +8,7 @@ import {
   JANELA_DA_MEDIA,
   MS_PARA_PARAR,
   MS_PARA_REDUZIR,
+  NULOS_PARA_FALHAR,
   QUADROS_POR_SEGUNDO,
   QUADROS_REDUZIDOS,
   SEGURAR_MS,
@@ -54,6 +55,11 @@ describe('constantes', () => {
     expect(MS_PARA_PARAR).toBe(400)
     expect(TEMPO_LENTO_MS).toBe(10_000)
     expect(ESPERA_DO_RECONHECEDOR_MS).toBe(60_000)
+    // VER-067 (I1/A1; rodada 1 da revisão focada, S1): 20 leituras nulas seguidas → falhou; mesmo a 5 quadros/s,
+    // a parada vem antes do `lento` (10 s) e do prazo de carga (60 s)
+    expect(NULOS_PARA_FALHAR).toBe(20)
+    expect(NULOS_PARA_FALHAR * (1000 / QUADROS_REDUZIDOS)).toBeLessThan(TEMPO_LENTO_MS)
+    expect(NULOS_PARA_FALHAR * (1000 / QUADROS_REDUZIDOS)).toBeLessThan(ESPERA_DO_RECONHECEDOR_MS)
     expect(EVENTOS_DOS_GESTOS).toEqual({ gesto: 'gesto', gestosMudaram: 'gestos_mudaram' })
     expect(Object.isFrozen(EVENTOS_DOS_GESTOS)).toBe(true)
   })

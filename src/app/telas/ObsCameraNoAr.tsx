@@ -12,7 +12,7 @@ import { REABRIR_CANAIS_MS, esperaDaReabertura } from '../canais'
 import type { ServicosDoDispositivo } from '../servicos'
 import { acompanharEstudio, gestosNaPresenca } from '../useDispositivo'
 import type { DispositivoPareado } from '../useDispositivo'
-import { acompanharGestos, criarCanalDeGestosComutavel } from '../useGestos'
+import { acompanharGestos, criarCanalDeGestosComutavel, relogioDosGestos } from '../useGestos'
 import type { GuardaDaRota } from './TelaDeDispositivo'
 import { VideoDoFluxo } from './VideoDoFluxo'
 
@@ -154,7 +154,7 @@ export function ObsCameraNoAr({
         video: situacao.estado === 'conectado' && fluxoRecebido !== null,
         visivel: document.visibilityState !== 'hidden',
       }),
-      agora: () => Date.now(),
+      agora: relogioDosGestos, // monotônico (VER-067, N1); os revogados continuam no relógio de parede
       agendar,
       novoId: () => crypto.randomUUID(),
       aoMudarSituacao: (s) => {

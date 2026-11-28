@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest'
 import type { Gesto } from '../preparacao/gestos'
 import { criarFonteFalsa, criarReconhecedoresFalsos, criarRelogioFalso, criarRepoDosGestosFalso } from './falsos'
-import { ESPERA_DO_RECONHECEDOR_MS, MS_PARA_PARAR, TEMPO_LENTO_MS, type RespostaDoGesto, type SituacaoDosGestos } from './gestos'
+import { ESPERA_DO_RECONHECEDOR_MS, INTERVALO_MS, MS_PARA_PARAR, NULOS_PARA_FALHAR, TEMPO_LENTO_MS, type RespostaDoGesto, type SituacaoDosGestos } from './gestos'
 import { criarReconhecimento } from './reconhecimento'
 
 const ATIVO = { ligados: true, reconhecerAqui: true, episodio: true, video: true, visivel: true }
@@ -662,5 +662,112 @@ describe('rodada 1 da revisão (VER-058)', () => {
     m.r.definir(ATIVO)
     await m.relogio.avancar(2000)
     expect(m.situacoes.at(-1)).toEqual({ estado: 'reconhecendo', quadrosPorSegundo: 5, msPorQuadro: 130 })
+  })
+})
+
+/*
+ * Revisão final da E5 (VER-067): I1/A1 (o reconhecedor que falha em todo quadro ficava "reconhecendo" para sempre) e
+ * I2/A2 (a tolerância do confirmador usava o período alvo, não o intervalo real entre leituras).
+ */
+describe('revisão final da E5 (VER-067)', () => {
+  test('nulos-seguidos-falham: leitura null em todo quadro → falhou na NULOS_PARA_FALHAR-ésima seguida, fechar, nada depois; tentarDeNovo recomeça', async () => {
+    const m = montar()
+    m.rec.config.msPorQuadro = 20
+    m.rec.config.leituraNula = true
+    m.r.definir(ATIVO)
+    // quadros em 0, 100, 200…; a resposta de cada um 20 ms depois
+    await m.relogio.avancar((NULOS_PARA_FALHAR - 1) * 100 - 50)
+    expect(m.rec.ultimo()?.reconhecidos).toHaveLength(NULOS_PARA_FALHAR - 1)
+    expect(m.estado()).toBe('reconhecendo')
+    expect(m.rec.ultimo()?.fechado()).toBe(false)
+    await m.relogio.avancar(100)
+    expect(m.rec.ultimo()?.reconhecidos).toHaveLength(NULOS_PARA_FALHAR)
+    expect(m.situacoes.at(-1)).toEqual({ estado: 'falhou', quadrosPorSegundo: null, msPorQuadro: null })
+    expect(m.rec.ultimo()?.fechado()).toBe(true)
+    expect(m.fontes.fechadas()).toBe(1)
+    // a sonda da revisão (120 s): nenhum quadro, nenhum worker novo, sozinho nunca
+    await m.relogio.avancar(120_000)
+    expect(m.rec.ultimo()?.reconhecidos).toHaveLength(NULOS_PARA_FALHAR)
+    expect(m.rec.criados).toHaveLength(1)
+    expect(m.estado()).toBe('falhou')
+    // um evento novo (toque, gestos_mudaram…) tenta com um worker novo, que também solta a memória do antigo
+    m.rec.config.leituraNula = false
+    m.r.tentarDeNovo()
+    await m.relogio.avancar(500)
+    expect(m.rec.criados).toHaveLength(2)
+    expect(m.estado()).toBe('reconhecendo')
+  })
+
+  test('nulos-seguidos-falham: uma leitura válida zera a conta (NULOS_PARA_FALHAR - 1 nulos e uma válida, repetidos por 120 s, não param)', async () => {
+    const m = montar()
+    m.rec.config.msPorQuadro = 20
+    // quadro k em k × 100 ms: só o último de cada grupo de NULOS_PARA_FALHAR vem válido
+    m.rec.config.leituraNulaNoQuadro = (em) => Math.round(em / 100) % NULOS_PARA_FALHAR !== NULOS_PARA_FALHAR - 1
+    m.r.definir(ATIVO)
+    await m.relogio.avancar(120_000)
+    expect(m.rec.ultimo()?.reconhecidos.length).toBeGreaterThan(1000)
+    expect(m.rec.ultimo()?.fechado()).toBe(false)
+    expect(m.rec.criados).toHaveLength(1)
+    expect(m.estado()).toBe('reconhecendo')
+  })
+
+  test('nulos-seguidos-falham: um quadro sem vídeo (fonte null) não conta como leitura nula', async () => {
+    const m = montar()
+    m.rec.config.msPorQuadro = 20
+    m.r.definir(ATIVO)
+    await m.relogio.avancar(300)
+    m.fontes.config.quadroNulo = true
+    await m.relogio.avancar(NULOS_PARA_FALHAR * 300)
+    expect(m.estado()).toBe('aguardando_video')
+    expect(m.rec.ultimo()?.fechado()).toBe(false)
+    m.fontes.config.quadroNulo = false
+    await m.relogio.avancar(300)
+    expect(m.estado()).toBe('reconhecendo')
+  })
+
+  test.each([340, 370, 390])('tolerancia-segue-o-real: ida e volta média de %i ms (±50) com o gesto segurado confirma uma vez', async (media) => {
+    const m = montar()
+    m.rec.config.msNoQuadro = (n) => (n % 2 === 0 ? media - 50 : media + 50)
+    m.rec.config.gesto = 'Victory'
+    m.r.definir(ATIVO)
+    await m.relogio.avancar(4000)
+    // intervalos reais entre leituras acima de 2 × 200 ms (o período alvo a 5 quadros/s) nos casos de 370 e 390
+    expect(Math.max(...passos(m.rec.ultimo()?.reconhecidos ?? []))).toBe(media + 50)
+    expect(m.gestos.map((g) => g.gesto)).toEqual(['Victory'])
+    expect(m.gestos[0].em).toBeLessThan(2000)
+    expect(m.estado()).toBe('reconhecendo')
+  })
+
+  test('tolerancia-segue-o-real: a 370 ms por quadro, uma leitura sem o gesto não zera; duas recomeçam (D3 continua)', async () => {
+    // quadros em 0, 370, 740, 1110…: a tolerância usada é 2 × 370 = 740 ms
+    const uma = montar()
+    uma.rec.config.msPorQuadro = 370
+    uma.rec.config.gestoNoQuadro = (em) => (em === 740 ? null : 'Victory')
+    uma.r.definir(ATIVO)
+    await uma.relogio.avancar(4000)
+    expect(uma.rec.ultimo()?.reconhecidos.slice(0, 4)).toEqual([0, 370, 740, 1110])
+    expect(uma.gestos[0]).toEqual({ gesto: 'Victory', resposta: 'enviado', em: 1110 })
+
+    const duas = montar()
+    duas.rec.config.msPorQuadro = 370
+    duas.rec.config.gestoNoQuadro = (em) => (em === 740 || em === 1110 ? null : 'Victory')
+    duas.r.definir(ATIVO)
+    await duas.relogio.avancar(4000)
+    // de 370 a 1480 com o gesto são 1110 ms > 740: a contagem recomeça em 1480 e confirma em 2590
+    expect(duas.gestos[0]).toEqual({ gesto: 'Victory', resposta: 'enviado', em: 2590 })
+  })
+
+  test('tolerancia-segue-o-real: com ida e volta lenta, o intervalo de 3 s entre gestos continua valendo', async () => {
+    const m = montar()
+    m.rec.config.msPorQuadro = 370
+    m.rec.config.gestoNoQuadro = (em) => (em < 1500 ? 'Victory' : 'Thumb_Up')
+    m.r.definir(ATIVO)
+    await m.relogio.avancar(10_000)
+    expect(m.gestos.map((g) => [g.gesto, g.em])).toEqual([
+      ['Victory', 1110],
+      ['Thumb_Up', 4440],
+    ])
+    expect(m.gestos[1].em - m.gestos[0].em).toBeGreaterThanOrEqual(INTERVALO_MS)
+    expect(4070 - m.gestos[0].em).toBeLessThan(INTERVALO_MS) // o quadro anterior ainda estava no intervalo
   })
 })

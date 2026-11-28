@@ -59,8 +59,9 @@ export const TEXTO_DA_ABA_AO_VIVO = Object.freeze({
 } as const)
 
 /**
- * Frases curtas da situação dos gestos na lista e no checklist (PLA-006, D12): fixas, nenhuma vem da presença (os números
- * de quadros não aparecem). `sugestao` acompanha `lento` e `sem_suporte` no celular (DES-001 §4.2: o computador é a saída).
+ * Frases curtas da situação dos gestos na lista e no checklist (PLA-006, D12): fixas, nenhuma vem da presença. `sugestao`
+ * acompanha `lento` e `sem_suporte` no celular (DES-001 §4.2: o computador é a saída). Desde o VER-067 (I4, mudança da
+ * D12), a lista acrescenta a `reconhecendo` os dois números da presença (`TEXTO_DOS_NUMEROS_DOS_GESTOS`); o checklist não.
  */
 export const TEXTO_DA_SITUACAO_DOS_GESTOS = Object.freeze({
   desligados: 'desligados',
@@ -79,6 +80,36 @@ export const TEXTO_DA_SITUACAO_DOS_GESTOS = Object.freeze({
 export function fraseDosGestos(lado: LadoDoVideo, estado: EstadoDosGestos): string {
   const frase = TEXTO_DA_SITUACAO_DOS_GESTOS[estado]
   return lado === 'camera' && (estado === 'lento' || estado === 'sem_suporte') ? `${frase} · ${TEXTO_DA_SITUACAO_DOS_GESTOS.sugestao}` : frase
+}
+
+/**
+ * Os números da situação dos gestos na lista (VER-067, I4; mudança da D12): o texto em volta é fixo; o número vem da
+ * presença já validada (`lerSituacaoDosGestos`: finito e não negativo, ou `null`) e é arredondado aqui.
+ */
+export const TEXTO_DOS_NUMEROS_DOS_GESTOS = Object.freeze({
+  quadrosPorSegundo: (n: number): string => `${n} quadros/s`,
+  msPorQuadro: (n: number): string => `${n} ms por quadro`,
+})
+
+/** Só um número finito e não negativo, arredondado (defesa em profundidade sobre o leitor da presença); senão, nada. */
+function numeroDosGestos(n: number | null): number | null {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.round(n) : null
+}
+
+/**
+ * A linha da situação dos gestos de um aparelho na lista (VER-067, I4): "Gestos: <frase>" e, só com `reconhecendo`,
+ * "· N quadros/s · M ms por quadro" (cada número só quando há; texto puro, o React escapa). É o número que o passo 6 do
+ * responsável anota e que distingue o reconhecedor que não lê (ms nulo com "reconhecendo") do que só está lento.
+ */
+export function linhaDosGestos(lado: LadoDoVideo, s: SituacaoDosGestos): string {
+  const partes = [fraseDosGestos(lado, s.estado)]
+  if (s.estado === 'reconhecendo') {
+    const quadros = numeroDosGestos(s.quadrosPorSegundo)
+    const ms = numeroDosGestos(s.msPorQuadro)
+    if (quadros !== null) partes.push(TEXTO_DOS_NUMEROS_DOS_GESTOS.quadrosPorSegundo(quadros))
+    if (ms !== null) partes.push(TEXTO_DOS_NUMEROS_DOS_GESTOS.msPorQuadro(ms))
+  }
+  return `${TEXTO_DA_SITUACAO_DOS_GESTOS.rotulo}: ${partes.join(' · ')}`
 }
 
 /**
@@ -437,8 +468,9 @@ function minutosESegundos(ms: number): string {
  *
  * Parte 4 (PLA-006, Tarefa 7; D5, D7, D12): na lista, cada câmera não revogada ganha o seletor "Reconhecer gestos" (no
  * celular, o padrão, ou no computador: `definir_reconhecimento` e depois `dispositivo_mudou` em `estudio`), e a câmera e o
- * `obs_camera` conectados mostram a situação dos gestos da presença (frases fixas, `TEXTO_DA_SITUACAO_DOS_GESTOS`); com
- * episódio, o checklist ganha o item "Gestos" (`itemDosGestos`), e os Comandos trazem o interruptor (o `PainelDeComandos`).
+ * `obs_camera` conectados mostram a situação dos gestos da presença (frases fixas, `TEXTO_DA_SITUACAO_DOS_GESTOS`; com
+ * `reconhecendo`, também quadros/s e ms por quadro, `linhaDosGestos`, desde o VER-067); com episódio, o checklist ganha o
+ * item "Gestos" (`itemDosGestos`), e os Comandos trazem o interruptor (o `PainelDeComandos`).
  */
 export function AbaAoVivo({
   repo,
@@ -797,7 +829,7 @@ export function AbaAoVivo({
                             <span className={`dispositivos__situacao dispositivos__situacao--${situacao}`}>{ROTULO_DA_SITUACAO[situacao]}</span>
                             {video != null && d.tipo !== 'obs_palco' && <span className="situacao-do-video">{frasesDoVideo(d.tipo, video)}</span>}
                             {gestos != null && d.tipo !== 'obs_palco' && (
-                              <span className="situacao-dos-gestos">{`${TEXTO_DA_SITUACAO_DOS_GESTOS.rotulo}: ${fraseDosGestos(d.tipo, gestos.estado)}`}</span>
+                              <span className="situacao-dos-gestos">{linhaDosGestos(d.tipo, gestos)}</span>
                             )}
                           </td>
                           <td>

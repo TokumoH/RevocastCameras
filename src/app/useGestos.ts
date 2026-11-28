@@ -14,11 +14,22 @@ export interface DependenciasDosGestos {
   fonte: () => FonteDeQuadros | null
   /** O que a rota sabe agora (lido a cada reavaliação): episódio ativo, vídeo disponível e página visível. */
   condicoes: () => { episodio: boolean; video: boolean; visivel: boolean }
+  /** O relógio do laço: o monotônico `relogioDosGestos` nas duas rotas (VER-067, N1), nunca o de parede. */
   agora(): number
   agendar(f: () => void, ms: number): () => void
   novoId(): string
   aoMudarSituacao(s: SituacaoDosGestos): void
   aoGesto(g: { gesto: Gesto; resposta: RespostaDoGesto; em: number }): void
+}
+
+/**
+ * O relógio do laço dos gestos nas rotas (VER-067, N1): `performance.now()`, monotônico. O mesmo instante vai ao
+ * confirmador (segurar 1 s, intervalo 3 s) e ao `recognizeForVideo`, que exige tempos crescentes (F8); um ajuste do
+ * relógio de parede (NTP, rede do celular) não pode travar nenhum dos dois. Hora de exibição e `Revogados` continuam no
+ * relógio de parede da rota.
+ */
+export function relogioDosGestos(): number {
+  return performance.now()
 }
 
 /** O banco sem resposta (ou sem episódio): gestos desligados, ninguém reconhece. */

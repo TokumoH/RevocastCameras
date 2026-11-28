@@ -13,7 +13,7 @@ import type { Dependencias } from '../dependencias'
 import type { ServicosDoDispositivo } from '../servicos'
 import { acompanharEstudio, gestosNaPresenca } from '../useDispositivo'
 import type { DispositivoPareado } from '../useDispositivo'
-import { acompanharGestos, criarCanalDeGestosComutavel } from '../useGestos'
+import { acompanharGestos, criarCanalDeGestosComutavel, relogioDosGestos } from '../useGestos'
 import { FRASE_SEM_CONEXAO_DIRETA, TEXTO_SEM_TRAVA } from './textosDoVideo'
 import { VideoDoFluxo } from './VideoDoFluxo'
 
@@ -207,7 +207,7 @@ export function CameraNoAr({
         video: camera.fluxoDaPrevia() !== null,
         visivel: document.visibilityState !== 'hidden',
       }),
-      agora: relogio,
+      agora: relogioDosGestos, // monotônico (VER-067, N1); o `relogio` de parede fica para o "há N s" e os revogados
       agendar,
       novoId: () => crypto.randomUUID(),
       aoMudarSituacao: (s) => {
@@ -215,7 +215,8 @@ export function CameraNoAr({
         estudio?.atualizarPresenca()
       },
       aoGesto: (g) => {
-        if (vivo) setUltimoGesto({ gesto: g.gesto, resposta: g.resposta, em: g.em })
+        // o `em` vem no relógio do laço: o "há N s" é medido no de parede, então o instante é levado para ele
+        if (vivo) setUltimoGesto({ gesto: g.gesto, resposta: g.resposta, em: relogio() - Math.max(0, relogioDosGestos() - g.em) })
       },
     })
 

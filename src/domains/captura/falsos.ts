@@ -289,7 +289,7 @@ export interface ReconhecedorFalso {
 /**
  * Fábrica de reconhecedores falsos (E5). `config` decide o próximo `iniciar` (`ok`, uma falha, `rejeitar`, ou seguro até
  * `soltarIniciar()` com `segurarIniciar`), se `criar` lança, e a leitura de cada quadro: `gesto` e `confianca`, devolvidos
- * depois de `msPorQuadro` no relógio do `agendar` (ou nunca, com `segurarReconhecer`). `registro` guarda a ordem de
+ * depois de `msPorQuadro` (ou `msNoQuadro`) no relógio do `agendar` (ou nunca, com `segurarReconhecer`). `registro` guarda a ordem de
  * `criar#n`, `iniciar#n` e `fechar#n`.
  */
 export function criarReconhecedoresFalsos(agendar: (f: () => void, ms: number) => () => void) {
@@ -311,6 +311,10 @@ export function criarReconhecedoresFalsos(agendar: (f: () => void, ms: number) =
     msDoWorker: null as number | null,
     /** O gesto de cada quadro pelo instante (no lugar de `gesto`). */
     gestoNoQuadro: null as ((em: number) => Gesto | null) | null,
+    /** O worker devolve `null` nos quadros em que a função diz sim, pelo instante (no lugar de `leituraNula`; VER-067). */
+    leituraNulaNoQuadro: null as ((em: number) => boolean) | null,
+    /** A ida e volta de cada quadro pela ordem dele (0, 1, 2…), no lugar de `msPorQuadro` (VER-067). */
+    msNoQuadro: null as ((n: number) => number) | null,
   }
   const criados: ReconhecedorFalso[] = []
   const registro: string[] = []
@@ -337,9 +341,11 @@ export function criarReconhecedoresFalsos(agendar: (f: () => void, ms: number) =
           if (config.reconhecerRejeita) return Promise.reject(new Error('reconhecedor encerrado'))
           if (config.reconhecerLanca) throw new Error('reconhecedor encerrado')
           const gesto = config.gestoNoQuadro === null ? config.gesto : config.gestoNoQuadro(em)
-          const leitura: LeituraDoGesto | null = config.leituraNula ? null : { gesto, confianca: config.confianca, ms: config.msDoWorker ?? config.msPorQuadro }
+          const ms = config.msNoQuadro === null ? config.msPorQuadro : config.msNoQuadro(reconhecidos.length - 1)
+          const nula = config.leituraNulaNoQuadro === null ? config.leituraNula : config.leituraNulaNoQuadro(em)
+          const leitura: LeituraDoGesto | null = nula ? null : { gesto, confianca: config.confianca, ms: config.msDoWorker ?? ms }
           return new Promise<LeituraDoGesto | null>((r) => {
-            agendar(() => r(leitura), config.msPorQuadro)
+            agendar(() => r(leitura), ms)
           })
         },
         fechar() {

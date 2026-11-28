@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ESPERA_DO_RECONHECEDOR_MS } from '../../domains/captura/gestos'
 import type { QuadroDeVideo } from '../../domains/captura/portas'
 import { criarFabricaDeReconhecedores } from './reconhecedorMediapipe'
+import textoDoAdaptador from './reconhecedorMediapipe.ts?raw'
 
 /*
  * O reconhecedor do lado da página (PLA-006, D8, D11; registro VER-063). `Worker` falso injetado (o worker real do
@@ -313,5 +314,15 @@ describe('criarFabricaDeReconhecedores', () => {
       agendar: () => () => undefined,
     })
     expect(await fabrica.criar().iniciar()).toEqual({ ok: false, motivo: 'outro' })
+  })
+
+  // revisão final da E5 (VER-067, N3): o contrato página ↔ worker tipado dos dois lados, sem código do worker na página
+  test('contrato-tipado-dos-dois-lados: os tipos das mensagens vêm do núcleo, só por import type', () => {
+    const doNucleo = [...textoDoAdaptador.matchAll(/^import\b([^\n]*?)from\s*['"]\.\/nucleoDoReconhecedor['"]/gm)].map((m) => m[1])
+    expect(doNucleo).toHaveLength(1)
+    expect(doNucleo[0]).toMatch(/^\s*type\s*\{[^}]*\bMensagemParaOWorker\b[^}]*\}/)
+    expect(doNucleo[0]).toMatch(/\bMensagemDoWorker\b/)
+    // nenhum import de valor do núcleo nem do MediaPipe na página
+    expect(textoDoAdaptador).not.toMatch(/^import\s+(?!type\b)[^\n]*from\s*['"](\.\/nucleoDoReconhecedor|@mediapipe\/)/m)
   })
 })

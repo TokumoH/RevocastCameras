@@ -17,7 +17,10 @@ export const SEGURAR_MS = 1000
 export const INTERVALO_MS = 3000
 /** O intervalo conferido no banco e no palco: 500 ms de margem para os relógios diferentes (D3; revisão 1, I1). */
 export const INTERVALO_DO_SERVIDOR_MS = INTERVALO_MS - 500
-/** Buraco tolerado entre duas leituras com o gesto; a usada é `max(TOLERANCIA_MS, 2 × período)` (D3; revisão 1, N5). */
+/**
+ * Buraco tolerado entre duas leituras com o gesto; a usada é `max(TOLERANCIA_MS, 2 × período)` (D3; revisão 1, N5), com
+ * o período efetivo do laço: o maior entre o alvo e a média real do tempo por quadro (VER-067, I2/A2).
+ */
 export const TOLERANCIA_MS = 300
 /** Depois de confirmar, o mesmo gesto só conta de novo depois de 500 ms sem ele (D3). */
 export const SOLTAR_MS = 500
@@ -34,6 +37,12 @@ export const MS_PARA_REDUZIR = 120
 /** Média acima disto por `TEMPO_LENTO_MS` → para, situação `lento` (D11). */
 export const MS_PARA_PARAR = 400
 export const TEMPO_LENTO_MS = 10_000
+/**
+ * Leituras `null` seguidas (o worker não leu o quadro: o MediaPipe lançou, o quadro não foi) que valem "o reconhecedor
+ * morreu" → `falhou` (VER-067, I1/A1). 20 = uma janela da média inteira sem leitura (de 2 s a 10 quadros/s até 4 s a 5):
+ * abaixo de `TEMPO_LENTO_MS` e de `ESPERA_DO_RECONHECEDOR_MS`, e acima de uma falha isolada de quadro.
+ */
+export const NULOS_PARA_FALHAR = JANELA_DA_MEDIA
 /** Prazo para baixar, conferir e iniciar o reconhecedor (4G lento) → `falhou` (D11). */
 export const ESPERA_DO_RECONHECEDOR_MS = 60_000
 

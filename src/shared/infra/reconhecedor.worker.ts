@@ -25,6 +25,8 @@ const nucleo = criarNucleoDoReconhecedor({
   criarUrlDeBlob: (b) => URL.createObjectURL(b),
   revogarUrlDeBlob: (u) => URL.revokeObjectURL(u),
   carregarTarefas: () => import('@mediapipe/tasks-vision'),
+  // o quadro de prova de cada delegado (VER-067, I1/A1): pixels zerados, nenhum quadro da câmera
+  criarQuadroDeProva: () => createImageBitmap(new ImageData(64, 64)),
 })
 
 const atender = atenderMensagens(nucleo, (m) => escopo.postMessage(m))

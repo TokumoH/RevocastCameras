@@ -6,6 +6,7 @@ import {
   JANELA_DA_MEDIA,
   MS_PARA_PARAR,
   MS_PARA_REDUZIR,
+  NULOS_PARA_FALHAR,
   QUADROS_POR_SEGUNDO,
   QUADROS_REDUZIDOS,
   TEMPO_LENTO_MS,
@@ -60,6 +61,8 @@ interface Sessao {
   lentoDesde: number | null
   quadros: number
   quadrosNaUltimaSituacao: number
+  /** Leituras `null` seguidas (VER-067, I1/A1): `NULOS_PARA_FALHAR` = o reconhecedor morreu; uma leitura válida zera. */
+  nulosSeguidos: number
 }
 
 const PERIODO_NORMAL_MS = 1000 / QUADROS_POR_SEGUNDO
@@ -78,7 +81,10 @@ const PERIODO_REDUZIDO_MS = 1000 / QUADROS_REDUZIDOS
  * - O gesto confirmado vai a `repo.enviar` sem segurar o laço; `negado` e `desligados` param o laço (situação
  *   `desligados`) até a próxima `definir` (revisão 1, N3; revisão 2, N14). Rejeição → `falhou`.
  * - `reconhecer` que rejeita (ou lança) = o reconhecedor morreu (o worker deu erro depois de pronto): encerra e fica
- *   `falhou`, como uma carga que falha (VER-063, rodada 1, N6); `null` é só falha deste quadro.
+ *   `falhou`, como uma carga que falha (VER-063, rodada 1, N6); `null` é falha só deste quadro, mas `NULOS_PARA_FALHAR`
+ *   seguidas também valem a morte (o grafo que lança em todo quadro, inclusive depois do pronto: VER-067, I1/A1).
+ * - O confirmador recebe o período efetivo, `max(período alvo, média do tempo por quadro)`: com ida e volta de 300 a
+ *   400 ms, o intervalo real entre leituras passa do período alvo e a tolerância acompanha (VER-067, I2/A2).
  */
 export function criarReconhecimento(d: DependenciasDoReconhecimento): {
   definir(c: CondicoesDoReconhecimento): void
@@ -198,6 +204,7 @@ export function criarReconhecimento(d: DependenciasDoReconhecimento): {
       lentoDesde: null,
       quadros: 0,
       quadrosNaUltimaSituacao: 0,
+      nulosSeguidos: 0,
     }
     sessao = s
     situacao('carregando')
@@ -277,7 +284,11 @@ export function criarReconhecimento(d: DependenciasDoReconhecimento): {
 
   function depoisDoQuadro(s: Sessao, em: number, l: LeituraDoGesto | null): void {
     const agora = d.agora()
-    if (l !== null) {
+    if (l === null) {
+      s.nulosSeguidos += 1
+      if (s.nulosSeguidos >= NULOS_PARA_FALHAR) return bloquear('falhou')
+    } else {
+      s.nulosSeguidos = 0
       // ida e volta medida (inclui o worker); o `ms` do worker protege um relógio que não andou
       const doWorker = typeof l.ms === 'number' && Number.isFinite(l.ms) && l.ms >= 0 ? l.ms : 0
       s.tempos.push(Math.max(doWorker, agora - em))
@@ -289,8 +300,9 @@ export function criarReconhecimento(d: DependenciasDoReconhecimento): {
         if (s.lentoDesde === null) s.lentoDesde = agora
         if (agora - s.lentoDesde >= TEMPO_LENTO_MS) return bloquear('lento')
       } else s.lentoDesde = null
-      // defesa em profundidade: o adaptador já traduz; fora dos 7 (inclusive `None`) conta como sem gesto
-      const gesto = confirmador.ler({ gesto: ehGesto(l.gesto) ? l.gesto : null, confianca: l.confianca }, em, s.periodoMs)
+      // defesa em profundidade: o adaptador já traduz; fora dos 7 (inclusive `None`) conta como sem gesto. O período é o
+      // efetivo (VER-067, I2/A2): a tolerância segue o intervalo real, e um buraco de duas leituras ainda recomeça (D3)
+      const gesto = confirmador.ler({ gesto: ehGesto(l.gesto) ? l.gesto : null, confianca: l.confianca }, em, Math.max(s.periodoMs, m))
       if (gesto !== null) enviar(s, gesto, em)
     }
     situacaoDoLaco(s)

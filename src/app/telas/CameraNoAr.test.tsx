@@ -785,9 +785,10 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
 })
 
 describe('/camera no ar: gestos (PLA-006, D5, D8, D10–D12; Tarefa 8)', () => {
-  // o laço confirma e mede pelo relógio da rota (`Date.now`): aqui o relógio falso anda junto com os `setTimeout`
+  // o laço confirma e mede pelo relógio monotônico (`performance.now`, VER-067); o "há N s" e os revogados, pelo de parede
+  // (`Date.now`): aqui os dois relógios falsos andam junto com os `setTimeout`
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
   })
   /** Os gestos ligados no banco (o falso começa desligado, como `gestos_ligados`) e, opcionalmente, mais configuração. */
   const comGestos = (mais?: (d: Falsos) => void) => (d: Falsos) => {
@@ -1056,6 +1057,37 @@ describe('/camera no ar: gestos (PLA-006, D5, D8, D10–D12; Tarefa 8)', () => {
     await tocar(m)
     const linha = [...m.r.container.querySelectorAll('.status-dos-gestos')].map((p) => p.textContent ?? '').find((t) => t.startsWith('Último gesto'))
     expect(linha).toBe(TEXTO_DA_CAMERA.ultimoGesto('✌️', 7, TEXTO_DA_CAMERA.respostaDoGesto.enviado))
+  })
+
+  // revisão final da E5 (VER-067, N1): o laço não usa o relógio de parede
+  test('relogio-do-laco-monotonico: o relógio de parede voltando 60 s (NTP) não bloqueia a próxima confirmação', async () => {
+    const m = montar({ antes: comGestos((d) => (d.reconhecedores.config.gesto = 'Victory')) })
+    await conectar(m)
+    await esperar(1500)
+    expect(m.d.gestos.enviados.map((g) => g.gesto)).toEqual(['Victory'])
+    m.d.reconhecedores.config.gesto = null // a mão desce
+    await esperar(1000)
+    const monotonico = performance.now()
+    vi.setSystemTime(Date.now() - 60_000)
+    expect(performance.now()).toBeGreaterThanOrEqual(monotonico) // só o de parede voltou
+    m.d.reconhecedores.config.gesto = 'Thumb_Up'
+    await esperar(3000)
+    expect(m.d.gestos.enviados.map((g) => g.gesto)).toEqual(['Victory', 'Thumb_Up'])
+    // os quadros vão ao reconhecedor com tempos sempre crescentes (o MediaPipe exige; F8)
+    const tempos = m.d.reconhecedores.criados.flatMap((r) => r.reconhecidos)
+    expect(tempos.every((t, i) => i === 0 || t > tempos[i - 1])).toBe(true)
+  })
+
+  test('relogio-do-laco-monotonico: o "há N s" do último gesto continua no relógio de parede da rota', async () => {
+    const m = montar({ antes: comGestos((d) => (d.reconhecedores.config.gesto = 'Victory')) })
+    await conectar(m)
+    await esperar(1500)
+    expect(m.d.gestos.enviados).toHaveLength(1)
+    // o relógio monotônico da página começa perto de zero; o de parede, em 1970 + anos: o "há" não mistura os dois
+    await esperar(STATUS_VISIVEL_MS + 2000)
+    await tocar(m)
+    const linha = [...m.r.container.querySelectorAll('.status-dos-gestos')].map((p) => p.textContent ?? '').find((t) => t.startsWith('Último gesto'))
+    expect(linha).toMatch(/^Último gesto: ✌️ \(há [5-6] s\) · /)
   })
 
   test('camera-desligada-fecha-o-worker: a câmera perdida e sem religar encerra o reconhecimento', async () => {

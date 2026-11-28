@@ -686,9 +686,10 @@ describe('/obs/camera sem piscar (D8; revisão 1, I5)', () => {
 })
 
 describe('/obs/camera: gestos no computador (PLA-006, D5, D8, D11, D12; Tarefa 8)', () => {
-  // o laço confirma e mede pelo relógio da rota (`Date.now`): aqui o relógio falso anda junto com os `setTimeout`
+  // o laço confirma e mede pelo relógio monotônico (`performance.now`, VER-067); os revogados, pelo de parede (`Date.now`):
+  // aqui os dois relógios falsos andam junto com os `setTimeout`
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
   })
   /** Gestos ligados e reconhecidos no computador (`reconhecer_no = 'computador'`), a menos que `aqui` diga outra coisa. */
   const comGestos =
@@ -831,6 +832,22 @@ describe('/obs/camera: gestos no computador (PLA-006, D5, D8, D11, D12; Tarefa 8
     expect(Object.keys(TEXTO_DA_OBS_CAMERA.gestos).sort()).toEqual(
       ['aguardando_video', 'carregando', 'desligados', 'falhou', 'lento', 'outro_aparelho', 'reconhecendo', 'sem_suporte'],
     )
+  })
+
+  // revisão final da E5 (VER-067, N1): o laço não usa o relógio de parede
+  test('obs-camera-relogio-do-laco-monotonico: o relógio de parede voltando 60 s não bloqueia a próxima confirmação', async () => {
+    const m = montar({ antes: comGestos(true, (d) => (d.reconhecedores.config.gesto = 'Victory')) })
+    await conectar(m)
+    await esperar(1500)
+    expect(m.d.gestos.enviados.map((g) => g.gesto)).toEqual(['Victory'])
+    m.d.reconhecedores.config.gesto = null
+    await esperar(1000)
+    vi.setSystemTime(Date.now() - 60_000)
+    m.d.reconhecedores.config.gesto = 'Thumb_Up'
+    await esperar(3000)
+    expect(m.d.gestos.enviados.map((g) => g.gesto)).toEqual(['Victory', 'Thumb_Up'])
+    const tempos = m.d.reconhecedores.criados.flatMap((r) => r.reconhecidos)
+    expect(tempos.every((t, i) => i === 0 || t > tempos[i - 1])).toBe(true)
   })
 
   test('obs-camera-desmonta-os-gestos: fechar, canal de gestos fechado, nenhum ouvinte nem agendamento', async () => {

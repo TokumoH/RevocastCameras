@@ -20,7 +20,16 @@ import { REABRIR_CANAIS_MS } from '../canais'
 import { useEstudio } from '../useEstudio'
 import { lerArquivoDoRepositorio } from '../lerArquivoDoRepositorio'
 import { TEXTO_DOS_GESTOS } from '../../shared/ui/PainelDeComandos'
-import { AbaAoVivo, INTERVALO_DA_CONSULTA_MS, TEXTO_DA_ABA_AO_VIVO, TEXTO_DA_SITUACAO_DOS_GESTOS, TEXTO_DO_CHECKLIST, TEXTO_DO_EPISODIO } from './AbaAoVivo'
+import {
+  AbaAoVivo,
+  INTERVALO_DA_CONSULTA_MS,
+  TEXTO_DA_ABA_AO_VIVO,
+  TEXTO_DA_SITUACAO_DOS_GESTOS,
+  TEXTO_DO_CHECKLIST,
+  TEXTO_DO_EPISODIO,
+  itemDosGestos as itemDosGestosPuro,
+  linhaDosGestos,
+} from './AbaAoVivo'
 import { TEXTO_DA_CAMERA } from './CameraNoAr'
 import { FRASE_SEM_CONEXAO_DIRETA, TEXTO_SEM_TRAVA } from './textosDoVideo'
 
@@ -1709,7 +1718,8 @@ describe('aba Ao vivo — gestos (E5, Tarefa 7; D5, D7, D12)', () => {
     await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA)] })
     expect(fraseDosGestos('Celular de gravação')).toBeNull()
     await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('reconhecendo'))] })
-    expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: reconhecendo')
+    // reconhecendo leva os números da presença (VER-067, I4: mudança da D12)
+    expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: reconhecendo · 10 quadros/s · 42 ms por quadro')
     // `lento` e `sem_suporte` no celular: com a sugestão de reconhecer no computador
     await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('lento'))] })
     expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: lento neste aparelho · reconheça no computador')
@@ -1738,6 +1748,48 @@ describe('aba Ao vivo — gestos (E5, Tarefa 7; D5, D7, D12)', () => {
     // o palco não reconhece: nenhuma frase mesmo com `gestos` declarado por outro tipo
     await presenca(m, { [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, obs: null }] })
     expect(fraseDosGestos('PC do estúdio')).toBeNull()
+  })
+
+  // revisão final da E5 (VER-067, I4): o passo 6 do responsável lê os números na aba
+  test('aba-mostra-ms-por-quadro: reconhecendo mostra quadros/s e ms por quadro da presença, arredondados', async () => {
+    const m = montar({ dispositivos: [CAMERA_PAREADA, PALCO_PAREADO, OBS_CAM_PAREADA] })
+    await esperar()
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, { estado: 'reconhecendo', quadrosPorSegundo: 5, msPorQuadro: 354 })] })
+    expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: reconhecendo · 5 quadros/s · 354 ms por quadro')
+    // números quebrados chegam arredondados; ms ainda sem medida (null) → sem o número
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, { estado: 'reconhecendo', quadrosPorSegundo: 9.6, msPorQuadro: null })] })
+    expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: reconhecendo · 10 quadros/s')
+    // o computador também (o `obs_camera` que reconhece)
+    await presenca(m, { [SESSAO_OBS]: [presencaComGestos('obs_camera', OBS_CAM, { estado: 'reconhecendo', quadrosPorSegundo: 10, msPorQuadro: 61.4 })] })
+    expect(fraseDosGestos('Câmera do OBS')).toBe('Gestos: reconhecendo · 10 quadros/s · 61 ms por quadro')
+    // fora de `reconhecendo`, nenhum número, mesmo que a presença traga
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, { estado: 'lento', quadrosPorSegundo: 5, msPorQuadro: 450 })] })
+    expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: lento neste aparelho · reconheça no computador')
+    // o checklist continua só com a frase (pronto só reconhecendo; falhou nunca é pronto)
+    expect(itemDosGestosPuro(true, 'camera', { estado: 'reconhecendo', quadrosPorSegundo: 5, msPorQuadro: 354 })).toEqual({ texto: 'Gestos ligados: reconhecendo', situacao: 'pronto' })
+    expect(itemDosGestosPuro(true, 'camera', { estado: 'falhou', quadrosPorSegundo: null, msPorQuadro: null }).situacao).toBe('pendente')
+  })
+
+  test('numeros-fora-da-forma-nao-aparecem: negativo, infinito, texto ou HTML descartam a presença inteira; nada vira HTML', async () => {
+    const m = montar({ dispositivos: [CAMERA_PAREADA, PALCO_PAREADO, OBS_CAM_PAREADA] })
+    await esperar()
+    for (const [q, ms] of [
+      [10, -1],
+      [-5, 40],
+      [10, Number.POSITIVE_INFINITY],
+      [Number.NaN, 40],
+      [10, '<img src=x onerror=alert(1)>'],
+      ['<b>10</b>', 40],
+    ] as const) {
+      await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, { estado: 'reconhecendo', quadrosPorSegundo: q as number, msPorQuadro: ms as number })] })
+      expect(fraseDosGestos('Celular de gravação')).toBeNull()
+    }
+    expect(document.body.innerHTML).not.toContain('<img')
+    expect(document.body.innerHTML).not.toContain('<b>10')
+    expect(document.querySelector('.situacao-dos-gestos img, .situacao-dos-gestos b')).toBeNull()
+    // a função pura também só mostra números finitos e não negativos (defesa em profundidade)
+    expect(linhaDosGestos('camera', { estado: 'reconhecendo', quadrosPorSegundo: -1, msPorQuadro: Number.NaN })).toBe('Gestos: reconhecendo')
+    expect(linhaDosGestos('camera', { estado: 'reconhecendo', quadrosPorSegundo: 5, msPorQuadro: 354.4 })).toBe('Gestos: reconhecendo · 5 quadros/s · 354 ms por quadro')
   })
 
   test('checklist-gestos', async () => {
