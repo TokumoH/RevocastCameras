@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ListasDoAoVivo } from '../../domains/aovivo/comandos'
 import type { EstadoNoAr, MotivoDoResultado, PedidoDeComando } from '../../domains/aovivo/mensagens'
@@ -168,7 +168,8 @@ function descreverGesto(ultimo: NonNullable<EstadoNoAr['ultimo']>): string {
  * e enquanto muda. Ligar pede `habilitado` (canal `conectado`, consulta sem falha, sem ação no episódio em curso);
  * desligar, com o último estado conhecido = ligados, não depende do canal (a função vai por HTTP e o banco nunca nega o
  * desligar, PLA-006 I10; desvio consciente da letra da D7, VER-064), salvo com `podeDesligar` falso. Erros →
- * frases fixas, numa `Mensagem` própria logo abaixo do switch (a do envio dos comandos continua a de cima).
+ * frases fixas, avisadas por `aoAviso` à região única do `PainelDeComandos` (PLA-007, D11; VER-064, N1): o interruptor não
+ * desenha `Mensagem` própria; `aoAviso(null)` apaga só a frase que ele mesmo deu.
  */
 function InterruptorDosGestos({
   gestosLigados,
@@ -176,18 +177,30 @@ function InterruptorDosGestos({
   podeDesligar,
   mudandoGestos,
   mudarGestos,
+  aoAviso,
 }: {
   gestosLigados: boolean | null
   habilitado: boolean
   podeDesligar: boolean
   mudandoGestos: boolean
   mudarGestos(ligado: boolean): Promise<void>
+  /** A frase do interruptor (ou `null` para apagar a dele) vai à região única de aviso do painel (D11). */
+  aoAviso(texto: string | null): void
 }): ReactNode {
   const idDoRotulo = `${useId()}-rotulo`
   /** O valor pedido que ainda espera a confirmação pelo estado no ar (o ref é o que o prazo e as respostas leem). */
   const [esperando, setEsperando] = useState<boolean | null>(null)
   const esperandoAtual = useRef<boolean | null>(null)
-  const [aviso, setAviso] = useState<string | null>(null)
+  /** A última frase que este interruptor deu (a região é do painel, D11): a "não confirmou" sai só se ainda for a dele. */
+  const meuAviso = useRef<string | null>(null)
+  const avisar = useRef(aoAviso)
+  useEffect(() => {
+    avisar.current = aoAviso
+  })
+  function setAviso(texto: string | null): void {
+    meuAviso.current = texto
+    avisar.current(texto)
+  }
   const prazo = useRef<ReturnType<typeof setTimeout> | null>(null)
   const montado = useRef(true)
 
@@ -213,7 +226,7 @@ function InterruptorDosGestos({
   useEffect(() => {
     if (gestosLigados !== null && esperandoAtual.current === gestosLigados) esperar(null)
     // um valor novo do estado no ar torna velha a frase de "não confirmou"
-    if (esperandoAtual.current === null) setAviso((a) => (a === TEXTO_DOS_GESTOS.semConfirmacao ? null : a))
+    if (esperandoAtual.current === null && meuAviso.current === TEXTO_DOS_GESTOS.semConfirmacao) setAviso(null)
   }, [gestosLigados])
 
   // ligar pede o canal (`habilitado`); desligar, com o último estado conhecido = ligados, vale também sem ele (I10)
@@ -265,7 +278,6 @@ function InterruptorDosGestos({
           {valor}
         </span>
       </button>
-      {aviso !== null && <Mensagem tom="erro">{aviso}</Mensagem>}
     </div>
   )
 }
@@ -314,7 +326,13 @@ export function PainelDeComandos({
   nivelDoTitulo?: 2 | 3
 }): ReactNode {
   const Titulo = nivelDoTitulo === 3 ? 'h3' : 'h2'
-  const [aviso, setAviso] = useState<string | null>(null)
+  // Uma região de aviso só (PLA-007, D11; VER-064, N1): o envio e o interruptor escrevem nela, e a ação mais recente
+  // substitui o texto da anterior; o `null` do interruptor apaga só a frase dele (um envio com erro continua na tela).
+  const [aviso, setAvisoComOrigem] = useState<{ texto: string; de: 'envio' | 'gestos' } | null>(null)
+  const setAviso = (texto: string | null): void => setAvisoComOrigem(texto === null ? null : { texto, de: 'envio' })
+  const avisoDosGestos = useCallback((texto: string | null): void => {
+    setAvisoComOrigem((a) => (texto !== null ? { texto, de: 'gestos' } : a !== null && a.de === 'gestos' ? null : a))
+  }, [])
   const montado = useRef(true)
   useEffect(() => {
     montado.current = true
@@ -366,8 +384,15 @@ export function PainelDeComandos({
             </p>
           ))}
       </section>
-      {aviso !== null && <Mensagem tom="erro">{aviso}</Mensagem>}
-      <InterruptorDosGestos gestosLigados={gestosLigados} habilitado={habilitado} podeDesligar={podeDesligarGestos} mudandoGestos={mudandoGestos} mudarGestos={mudarGestos} />
+      {aviso !== null && <Mensagem tom="erro">{aviso.texto}</Mensagem>}
+      <InterruptorDosGestos
+        gestosLigados={gestosLigados}
+        habilitado={habilitado}
+        podeDesligar={podeDesligarGestos}
+        mudandoGestos={mudandoGestos}
+        mudarGestos={mudarGestos}
+        aoAviso={avisoDosGestos}
+      />
       <section className="comandos__grupo" aria-label={TEXTO_DOS_COMANDOS.avisos}>
         <Titulo>{TEXTO_DOS_COMANDOS.avisos}</Titulo>
         {listas.avisos.length === 0 ? (

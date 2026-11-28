@@ -1266,3 +1266,44 @@ describe('/obs/palco: versão do build e cenas cadastradas (PLA-007, D7, D8; Tar
 
 // E6 (Tarefa 4): uma versão de build diferente de `local`, para provar que a rota leva a da página (o `vi.mock` sobe para o topo)
 vi.mock('../versao', () => ({ VERSAO_DO_APP: 'abc1234' }))
+
+describe('/obs/palco: a versão no selo (PLA-007, Tarefa 6; D7)', () => {
+  /** Espera a condição (VER-068): 1 ms do relógio falso por vez, com teto. */
+  const ateQue = async (condicao: () => boolean) => {
+    for (let i = 0; !condicao(); i++) {
+      if (i > 5000) throw new Error('a condição não chegou')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+    }
+  }
+  const VERSAO = 'Versão do app: abc1234'
+
+  test('versao-no-selo: tecla s com a saída parada → a versão no selo; no ar → nada; uma guarda por rota', async () => {
+    const adicionados = vi.spyOn(window, 'addEventListener')
+    const obs = instalarObs()
+    const m = montar({ episodio: { id: EP, modo: 'teste' } })
+    await ateQue(() => m.d.canal.abertos().includes(m.estado()))
+    // sem a tecla, nada: a versão nunca aparece na Fonte sozinha
+    expect(m.r.container.textContent).toBe('')
+    tecla('s')
+    await ateQue(() => screen.queryByText(VERSAO) !== null)
+    expect(screen.getByText(VERSAO).closest('.selo-do-palco')).not.toBeNull()
+    expect(screen.getByText('Modo teste: Ensaio geral')).toBeTruthy()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SELO_VISIVEL_MS)
+    })
+    expect(m.r.container.textContent).toBe('')
+    // no ar (transmitindo): a tecla não abre o selo, e a versão não aparece
+    obs.mudarStatus({ streaming: true })
+    tecla('s')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000)
+    })
+    expect(screen.queryByText(VERSAO)).toBeNull()
+    expect(m.r.container.textContent).toBe('')
+    // uma guarda de saída por rota (VER-056): os eventos de saída do obs-browser têm um ouvinte cada
+    const saidas = adicionados.mock.calls.filter(([tipo]) => (EVENTOS_DE_SAIDA as readonly string[]).includes(String(tipo)))
+    expect(saidas).toHaveLength(EVENTOS_DE_SAIDA.length)
+  })
+})

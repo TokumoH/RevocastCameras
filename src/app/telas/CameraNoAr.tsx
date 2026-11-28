@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { fraseDaVersao } from '../../domains/aovivo/checklist'
 import { Revogados } from '../../domains/aovivo/mensagens'
 import type { EstadoDoCanal } from '../../domains/aovivo/portas'
 import { criarEmissorDeVideo } from '../../domains/captura/emissor'
@@ -14,6 +15,7 @@ import type { ServicosDoDispositivo } from '../servicos'
 import { acompanharEstudio, gestosNaPresenca } from '../useDispositivo'
 import type { DispositivoPareado } from '../useDispositivo'
 import { acompanharGestos, criarCanalDeGestosComutavel, relogioDosGestos } from '../useGestos'
+import { VERSAO_DO_APP } from '../versao'
 import { FRASE_SEM_CONEXAO_DIRETA, TEXTO_SEM_TRAVA } from './textosDoVideo'
 import { VideoDoFluxo } from './VideoDoFluxo'
 
@@ -526,6 +528,8 @@ export function CameraNoAr({
             </button>
           )
         )}
+        {/* PLA-007, D7: a versão do app com o status do toque (3 s) e com a prévia, nunca sozinha na tela preta */}
+        {comStatus && <p className="status-da-camera">{fraseDaVersao(VERSAO_DO_APP)}</p>}
       </div>
     </main>
   )

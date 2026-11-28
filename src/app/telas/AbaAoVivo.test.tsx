@@ -8,6 +8,7 @@ import type { SituacaoDoObs } from '../../domains/aovivo/mensagens'
 import { ErroDoAoVivo } from '../../domains/aovivo/portas'
 import type { FabricaDeCanais, LeitorDoRegistro, RepositorioDoAoVivo } from '../../domains/aovivo/portas'
 import type { EntradaDoRegistro } from '../../domains/aovivo/registro'
+import { CONSULTA_DO_PROJETO_MS, FRESCOR_DO_PROJETO_MS, TEXTO_DO_CHECKLIST_NOVO, TIQUE_DO_CHECKLIST_MS, resumoDoEnsaio } from '../../domains/aovivo/checklist'
 import type { Cena } from '../../domains/preparacao/cenas'
 import type { Episodio } from '../../domains/preparacao/episodios'
 import type { Som } from '../../domains/preparacao/midia'
@@ -19,6 +20,8 @@ import type { ServicosDeAoVivo } from '../servicos'
 import { aoVivoVazio, criarCanalFalso, criarFalsos, criarFalsosDePreparacao, criarRegistroFalso, preparacaoVazia, usuarioGoogle } from '../servicosFalsos'
 import { REABRIR_CANAIS_MS } from '../canais'
 import { useEstudio } from '../useEstudio'
+import { useAoVivo } from '../useAoVivo'
+import type { AoVivo } from '../useAoVivo'
 import { lerArquivoDoRepositorio } from '../lerArquivoDoRepositorio'
 import { TEXTO_DOS_GESTOS } from '../../shared/ui/PainelDeComandos'
 import {
@@ -27,6 +30,7 @@ import {
   TEXTO_DA_ABA_AO_VIVO,
   TEXTO_DA_SITUACAO_DOS_GESTOS,
   TEXTO_DO_CHECKLIST,
+  TEXTO_DO_CHECKLIST_COMPLETO,
   TEXTO_DO_EPISODIO,
   itemDosGestos as itemDosGestosPuro,
   linhaDosGestos,
@@ -767,10 +771,10 @@ describe('aba Ao vivo — episódio (Tarefa 9; D7, D12)', () => {
     await esperar()
     expect(m.iniciar).not.toHaveBeenCalled()
     expect(m.avisos()).toBe(0)
-    expect(screen.queryByRole('button', { name: 'Confirmar início' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Iniciar mesmo assim' })).toBeNull()
     // confirmado → iniciar(id) e depois o aviso
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(m.iniciar).toHaveBeenCalledTimes(1)
     expect(m.iniciar).toHaveBeenCalledWith(EP_B)
@@ -794,7 +798,7 @@ describe('aba Ao vivo — episódio (Tarefa 9; D7, D12)', () => {
     m.alterar(EP_A, 'ao_vivo')
     fireEvent.change(seletor(), { target: { value: EP_B } })
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(m.iniciar).toHaveBeenCalledWith(EP_B)
     expect(screen.getByText('Já existe um episódio ao vivo.')).toBeTruthy()
@@ -837,7 +841,7 @@ describe('aba Ao vivo — episódio (Tarefa 9; D7, D12)', () => {
     m.definirTeste(null)
     fireEvent.change(seletor(), { target: { value: EP_A } })
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(screen.getByText('O episódio mudou de estado; a lista foi recarregada.')).toBeTruthy()
     expect(m.listarEpisodios.mock.calls.length).toBeGreaterThan(leituras)
@@ -860,12 +864,12 @@ describe('aba Ao vivo — episódio (Tarefa 9; D7, D12)', () => {
     // sessão vencida: só reavaliar, sem frase; erro de rede: frase fixa, sem reavaliar
     m.iniciar.mockRejectedValueOnce(new ErroDoAoVivo('sessao_expirada'))
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(m.reavaliar).toHaveBeenCalledTimes(2)
     m.iniciar.mockRejectedValueOnce(new ErroDoAoVivo('rede'))
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(m.reavaliar).toHaveBeenCalledTimes(2)
     expect(screen.getByText(TEXTO_DO_EPISODIO.naoConcluiu)).toBeTruthy()
@@ -975,7 +979,8 @@ describe('aba Ao vivo — checklist (Tarefa 9; D13)', () => {
     expect(item('Replay Buffer parado')?.getAttribute('data-situacao')).toBe('pendente')
     // tudo certo → todos marcados
     await comPalco(m, OBS_OK)
-    expect(textos()).toEqual([
+    // desde a E6 (PLA-007, Tarefa 6), os itens novos da D8 vêm depois dos de antes (o teste deles é `checklist-itens-novos`)
+    expect(textos().slice(0, 9)).toEqual([
       'Palco conectado',
       'OBS detectado',
       'Nível de controle Avançado ou mais',
@@ -986,7 +991,8 @@ describe('aba Ao vivo — checklist (Tarefa 9; D13)', () => {
       'Vídeo da câmera no OBS',
       'Tela do celular ligada',
     ])
-    expect(situacoes().every((s) => s === 'pronto')).toBe(true)
+    expect(situacoes().slice(0, 9).every((s) => s === 'pronto')).toBe(true)
+    expect(textos().slice(9)).toEqual([TEXTO_DO_CHECKLIST_NOVO.projeto, TEXTO_DO_CHECKLIST_NOVO.cenasDesconhecidas, TEXTO_DO_CHECKLIST_NOVO.versao, TEXTO_DO_CHECKLIST_NOVO.bateriaSemInformacao])
     // o leitor de tela ouve a situação (o sinal é só visual)
     expect(automaticos()[0].textContent).toBe('✓Palco conectado (pronto)')
     expect(automaticos()[0].querySelector('.checklist__sinal')?.getAttribute('aria-hidden')).toBe('true')
@@ -1040,7 +1046,7 @@ describe('aba Ao vivo — comandos (Tarefa 9)', () => {
     m.episodioAtivo.mockImplementationOnce(() => new Promise((ok) => (responderConsulta = () => void consultarDeVerdade().then(ok))))
     fireEvent.change(seletor(), { target: { value: EP_B } })
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(clipe().disabled).toBe(true)
     fireEvent.click(clipe())
@@ -1081,7 +1087,7 @@ describe('aba Ao vivo — comandos (Tarefa 9)', () => {
     m.episodioAtivo.mockRejectedValueOnce(new ErroDoAoVivo('rede'))
     fireEvent.change(seletor(), { target: { value: EP_B } })
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(m.iniciar).toHaveBeenCalledWith(EP_B)
     expect(screen.getByText(TEXTO_DO_EPISODIO.falhaAoCarregar)).toBeTruthy()
@@ -1130,7 +1136,7 @@ describe('aba Ao vivo — comandos (Tarefa 9)', () => {
     expect(canal.abertos()).toEqual(['estudio', `episodio:${EP_A}:controle`, `episodio:${EP_A}:estado`])
     fireEvent.change(seletor(), { target: { value: EP_B } })
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(b.iniciar).toHaveBeenCalledWith(EP_B)
     expect(canal.abertos()).toEqual(['estudio', `episodio:${EP_B}:controle`, `episodio:${EP_B}:estado`]) // VER-047: os dois tópicos do episódio novo
@@ -1189,7 +1195,7 @@ describe('aba Ao vivo — comandos (Tarefa 9)', () => {
     await esperar()
     fireEvent.change(seletor(), { target: { value: EP_B } })
     fireEvent.click(botao('Iniciar o ao vivo'))
-    fireEvent.click(botao('Confirmar início'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
     await esperar()
     expect(screen.getByText(TEXTO_DO_EPISODIO.semAviso)).toBeTruthy()
     expect(canal.abertos()).toContain(`episodio:${EP_B}:controle`)
@@ -1409,7 +1415,8 @@ describe('aba Ao vivo — vídeo da câmera (E4, Tarefa 6; D13, D2)', () => {
     expect(fraseDe('Celular de gravação')).toBeNull()
     expect(itemDaTela()).toEqual(['Tela do celular: a câmera não está conectada', 'pendente'])
     expect(itemDoVideo()).toEqual(['Vídeo da câmera no OBS: o celular de gravação não está conectado', 'pendente'])
-    expect(itens().some(([, s]) => s === 'pronto')).toBe(false)
+    // os itens da D8 que não dependem da câmera (projeto e versão; PLA-007, Tarefa 6) ficam de fora desta conta
+    expect(itens().filter(([t]) => t !== TEXTO_DO_CHECKLIST_NOVO.projeto && t !== TEXTO_DO_CHECKLIST_NOVO.versao).some(([, s]) => s === 'pronto')).toBe(false)
     // o `obs_camera` revogado na presença também não fala (o link pede um novo)
     cleanup()
     const n = montar({ dispositivos: [CAMERA_PAREADA, { ...OBS_CAM_PAREADA, revogadoEm: PAREADO_EM }] })
@@ -1898,3 +1905,443 @@ describe('aba Ao vivo — registro de ações (PLA-007, Tarefa 5; D6)', () => {
     expect(screen.queryByText('aviso no ar: Aviso de A')).toBeNull()
   })
 })
+
+/*
+ * E6, Tarefa 6 (PLA-007, D7, D8, D9, D11, D15): o checklist completo, a versão, a sonda do projeto, o resumo do ensaio e um
+ * aviso por vez. A versão desta página é `local` (o `vi.mock` de `../versao` no fim do arquivo, sem depender do ambiente).
+ * Esperas por condição (`ateQue`) ou pelo relógio falso até o instante exato (`ate`), nunca por voltas fixas (VER-068).
+ */
+describe('aba Ao vivo — checklist completo, versão e resumo (PLA-007, Tarefa 6)', () => {
+  const OBS_PRONTO: SituacaoDoObs = { ...OBS_OK, cenasAusentes: 0 }
+  const checklist = () => secao('Checklist')
+  const caixas = () => within(checklist()).getAllByRole('checkbox') as HTMLInputElement[]
+  const resumoNoTopo = () => checklist().querySelector('.checklist__resumo')?.textContent ?? null
+  const automaticos = () => within(screen.getByRole('list', { name: TEXTO_DO_CHECKLIST.automatico })).getAllByRole('listitem')
+  const itens = () => automaticos().map((li) => [li.querySelector('.checklist__texto')?.textContent ?? '', li.getAttribute('data-situacao')] as const)
+  const itemQueComeca = (inicio: string) => {
+    const achados = itens().filter(([t]) => t.startsWith(inicio))
+    expect(achados).toHaveLength(1)
+    return achados[0]
+  }
+  const itemDoProjeto = () => itens().find(([t]) => t === TEXTO_DO_CHECKLIST_NOVO.projeto || t === TEXTO_DO_CHECKLIST_NOVO.projetoSemResposta)
+  const linhaDe = (rotulo: string) => screen.getByRole('cell', { name: rotulo }).closest('tr') as HTMLElement
+  const presencaPronta = (o: { versao?: string; bateria?: number | null; cenasAusentes?: number | null } = {}) => ({
+    [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, versao: 'local', obs: { ...OBS_PRONTO, cenasAusentes: o.cenasAusentes === undefined ? 0 : o.cenasAusentes } }],
+    [SESSAO_ANTIGA]: [{ tipo: 'camera', dispositivoId: CAMERA, versao: o.versao ?? 'local', obs: null, video: { estado: 'conectado', telaLigada: 'travada', bateria: o.bateria === undefined ? 0.5 : o.bateria } }],
+    [SESSAO_OBS]: [{ tipo: 'obs_camera', dispositivoId: OBS_CAM, versao: 'local', obs: null, video: { estado: 'conectado', telaLigada: null, bateria: null } }],
+  })
+  const presencaNa = (m: { canal: ReturnType<typeof criarCanalFalso> }, estado: Record<string, unknown[]>) => act(() => m.canal.sincronizarPresenca('estudio', estado))
+  const TODOS = [CAMERA_PAREADA, PALCO_PAREADO, OBS_CAM_PAREADA]
+  /** Anda o relógio falso até `inicio + ms` (o instante exato), com as promessas resolvidas entre os agendamentos. */
+  const ate = async (inicio: number, ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(Math.max(0, inicio + ms - Date.now()))
+    })
+  }
+  const marcarTodos = (quantos = 4) => {
+    for (const c of caixas().slice(0, quantos)) if (!c.checked) fireEvent.click(c)
+  }
+
+  test('itens-fixos-marcaveis: 4 checkbox com label; marcar não chama serviço nenhum; trocar de episódio zera', async () => {
+    const m = montarEpisodio({ teste: EP_A })
+    await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+    expect(caixas()).toHaveLength(4)
+    TEXTO_DO_CHECKLIST.itensFixos.forEach((t, i) => {
+      // o texto é o `label` da marcação (o nome acessível) e o alvo do toque é o `label` inteiro
+      expect(screen.getByRole('checkbox', { name: t })).toBe(caixas()[i])
+      expect(caixas()[i].closest('label')?.classList.contains('checklist__marcacao')).toBe(true)
+      expect(caixas()[i].checked).toBe(false)
+    })
+    const contagem = () => [m.episodioAtivo.mock.calls.length, m.listarEpisodios.mock.calls.length, m.dispositivos.listarDispositivos.mock.calls.length, m.canal.enviados('estudio').length]
+    const antes = contagem()
+    fireEvent.click(caixas()[0])
+    fireEvent.click(caixas()[2])
+    expect(caixas().map((c) => c.checked)).toEqual([true, false, true, false])
+    fireEvent.click(caixas()[2])
+    expect(caixas().map((c) => c.checked)).toEqual([true, false, false, false])
+    expect(contagem()).toEqual(antes)
+    // trocar de episódio (sair do teste e entrar em B) zera; voltar a A também não traz as de antes
+    fireEvent.click(botao('Sair do modo teste'))
+    await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) === null)
+    expect(caixas().every((c) => !c.checked)).toBe(true)
+    fireEvent.click(caixas()[1])
+    fireEvent.change(seletor(), { target: { value: EP_A } })
+    fireEvent.click(botao('Usar no modo teste'))
+    await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+    expect(caixas().every((c) => !c.checked)).toBe(true)
+  })
+
+  test('checklist-pronto-so-com-marcacoes: tudo automático pronto e 3 de 4 → "1 pendência"; 4 de 4 → "Tudo pronto"', async () => {
+    const m = montar({ dispositivos: TODOS })
+    await ateQue(() => screen.queryByRole('cell', { name: 'PC do estúdio' }) !== null)
+    presencaNa(m, presencaPronta())
+    await ateQue(() => itens().every(([, s]) => s === 'pronto'))
+    expect(resumoNoTopo()).toBe('4 pendências')
+    marcarTodos(3)
+    expect(resumoNoTopo()).toBe('1 pendência')
+    expect(screen.queryByText('Tudo pronto')).toBeNull()
+    marcarTodos(4)
+    expect(resumoNoTopo()).toBe('Tudo pronto')
+    // um automático pendente (a bateria baixa) tira o "Tudo pronto" mesmo com as 4 marcações
+    presencaNa(m, presencaPronta({ bateria: 0.1 }))
+    await ateQue(() => resumoNoTopo() !== 'Tudo pronto')
+    expect(resumoNoTopo()).toBe('1 pendência')
+    // o resumo fica no topo do checklist, antes das marcações
+    const resumo = checklist().querySelector('.checklist__resumo') as HTMLElement
+    expect(resumo.compareDocumentPosition(caixas()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('checklist-itens-novos: cenas ausentes, versão diferente, bateria baixa e projeto sem resposta → pendentes', async () => {
+    const inicio = Date.now()
+    const m = montar({ dispositivos: TODOS })
+    await ateQue(() => screen.queryByRole('cell', { name: 'PC do estúdio' }) !== null)
+    presencaNa(m, presencaPronta({ cenasAusentes: 2, versao: 'abc1234', bateria: 0.1 }))
+    await ateQue(() => itens().some(([t]) => t.startsWith('2 cenas')))
+    expect(itemQueComeca('2 cenas cadastradas não existem no OBS')).toEqual([TEXTO_DO_CHECKLIST_NOVO.cenasAusentes(2), 'pendente'])
+    expect(itemQueComeca('1 aparelho está em outra versão do app')).toEqual(['1 aparelho está em outra versão do app: recarregue-o.', 'pendente'])
+    expect(within(linhaDe('Celular de gravação')).getByText(TEXTO_DO_CHECKLIST_COMPLETO.versaoDaLinha)).toBeTruthy()
+    expect(within(linhaDe('PC do estúdio')).queryByText(TEXTO_DO_CHECKLIST_COMPLETO.versaoDaLinha)).toBeNull()
+    expect(TEXTO_DO_CHECKLIST_COMPLETO.versaoDaLinha).toBe('versão diferente do painel: recarregue esta página')
+    expect(itemQueComeca('Bateria do celular de gravação')).toEqual([TEXTO_DO_CHECKLIST_NOVO.bateriaBaixa(10), 'pendente'])
+    // cenas desconhecidas (null) e palco fora também são pendentes; bateria que o navegador não informa é pronta
+    presencaNa(m, presencaPronta({ cenasAusentes: null, bateria: null }))
+    await ateQue(() => itens().some(([t]) => t === TEXTO_DO_CHECKLIST_NOVO.cenasDesconhecidas))
+    expect(itemQueComeca('Cenas no OBS')).toEqual([TEXTO_DO_CHECKLIST_NOVO.cenasDesconhecidas, 'pendente'])
+    expect(itemQueComeca('Bateria do celular de gravação')).toEqual([TEXTO_DO_CHECKLIST_NOVO.bateriaSemInformacao, 'pronto'])
+    expect(itemQueComeca('Todos os aparelhos')).toEqual([TEXTO_DO_CHECKLIST_NOVO.versao, 'pronto'])
+    presencaNa(m, {})
+    await ateQue(() => itens().some(([t]) => t === TEXTO_DO_CHECKLIST_NOVO.cenasSemPalco))
+    expect(itemQueComeca('Bateria do celular de gravação')).toEqual([TEXTO_DO_CHECKLIST_NOVO.bateriaSemCelular, 'pendente'])
+    // projeto: pronto com a consulta da abertura; a consulta e as sondas falhando → pendente no tique depois de 30 s
+    expect(itemDoProjeto()).toEqual([TEXTO_DO_CHECKLIST_NOVO.projeto, 'pronto'])
+    m.repo.episodioAtivo = vi.fn(async () => {
+      throw new ErroDoAoVivo('rede')
+    })
+    await ate(inicio, FRESCOR_DO_PROJETO_MS)
+    expect(itemDoProjeto()).toEqual([TEXTO_DO_CHECKLIST_NOVO.projeto, 'pronto'])
+    await ate(inicio, FRESCOR_DO_PROJETO_MS + TIQUE_DO_CHECKLIST_MS + 1000)
+    expect(itemDoProjeto()).toEqual([TEXTO_DO_CHECKLIST_NOVO.projetoSemResposta, 'pendente'])
+  })
+
+  test('projeto-se-mantem-pronto: as sondas mantêm o item; falhando, pendente no tique seguinte a 30 s; "Conferir agora" e o registro renovam', async () => {
+    const r = criarRegistroFalso()
+    const inicio = Date.now()
+    const m = montarEpisodio({ teste: EP_A, registro: r.leitor })
+    await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+    expect(itemDoProjeto()).toEqual([TEXTO_DO_CHECKLIST_NOVO.projeto, 'pronto'])
+    // 5 min de relógio falso com a aba visível: as sondas a cada 20 s respondem e o item não sai de pronto em nenhum tique
+    for (let t = TIQUE_DO_CHECKLIST_MS; t <= 300_000; t += TIQUE_DO_CHECKLIST_MS) {
+      await ate(inicio, t)
+      expect(itemDoProjeto()?.[1]).toBe('pronto')
+    }
+    expect(CONSULTA_DO_PROJETO_MS).toBe(20_000)
+    // daqui em diante as sondas falham: a última resposta foi a de 300 s; aos 330 s ainda vale, no tique de 335 s não
+    m.episodioAtivo.mockImplementation(async () => {
+      throw new ErroDoAoVivo('rede')
+    })
+    await ate(inicio, 330_000)
+    expect(itemDoProjeto()?.[1]).toBe('pronto')
+    await ate(inicio, 335_000 - 1)
+    expect(itemDoProjeto()?.[1]).toBe('pronto')
+    await ate(inicio, 335_000)
+    expect(itemDoProjeto()).toEqual([TEXTO_DO_CHECKLIST_NOVO.projetoSemResposta, 'pendente'])
+    // "Conferir agora": a mesma sonda, na hora (uma chamada); o segundo clique com ela pendente não chama de novo
+    let responder: (v: null) => void = () => {}
+    m.episodioAtivo.mockImplementation(() => new Promise((ok) => (responder = ok)))
+    const antes = m.episodioAtivo.mock.calls.length
+    fireEvent.click(botao(TEXTO_DO_CHECKLIST_COMPLETO.conferirAgora))
+    fireEvent.click(botao(TEXTO_DO_CHECKLIST_COMPLETO.conferirAgora))
+    expect(m.episodioAtivo.mock.calls.length).toBe(antes + 1)
+    await ate(inicio, 345_000) // a sonda periódica de 340 s reaproveita a pendente
+    expect(m.episodioAtivo.mock.calls.length).toBe(antes + 1)
+    expect(itemDoProjeto()?.[1]).toBe('pendente')
+    act(() => responder(null))
+    await ateQue(() => itemDoProjeto()?.[1] === 'pronto')
+    // a leitura do registro com sucesso também renova (o `aoResponder` ligado ao `marcarResposta`)
+    m.episodioAtivo.mockImplementation(async () => {
+      throw new ErroDoAoVivo('rede')
+    })
+    await ate(inicio, 400_000)
+    expect(itemDoProjeto()?.[1]).toBe('pendente')
+    const leituras = r.chamadas.length
+    fireEvent.click(within(screen.getByRole('region', { name: TEXTO_DO_REGISTRO.titulo })).getByRole('button', { name: TEXTO_DO_REGISTRO.atualizar }))
+    await ateQue(() => itemDoProjeto()?.[1] === 'pronto')
+    expect(r.chamadas.length).toBe(leituras + 1)
+  })
+
+  test('sonda-so-le-o-episodio: em 5 min, episodioAtivo() a cada 20 s e nenhuma lista lida de novo; uma sonda por vez', async () => {
+    const inicio = Date.now()
+    const m = montarEpisodio({ teste: EP_A })
+    const cenas = vi.spyOn(m.preparacao.cenas, 'listar')
+    const sons = vi.spyOn(m.preparacao.sons, 'listar')
+    const avisos = vi.spyOn(m.preparacao.episodios, 'listarAvisos')
+    await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+    const listas = () => [m.listarEpisodios.mock.calls.length, cenas.mock.calls.length, sons.mock.calls.length, avisos.mock.calls.length]
+    const listasAntes = listas()
+    const base = m.episodioAtivo.mock.calls.length
+    const botaoDoSom = within(secao('Comandos')).getByRole('button', { name: '👏 aplauso' })
+    for (let n = 1; n <= 15; n++) {
+      await ate(inicio, n * CONSULTA_DO_PROJETO_MS - 1)
+      expect(m.episodioAtivo.mock.calls.length).toBe(base + n - 1)
+      await ate(inicio, n * CONSULTA_DO_PROJETO_MS)
+      expect(m.episodioAtivo.mock.calls.length).toBe(base + n)
+    }
+    expect(listas()).toEqual(listasAntes)
+    // os comandos mostrados continuam os mesmos (nenhuma carga nova)
+    expect(within(secao('Comandos')).getByRole('button', { name: '👏 aplauso' })).toBe(botaoDoSom)
+    // uma sonda por vez: com a anterior pendurada, nenhuma outra sai
+    m.episodioAtivo.mockImplementation(() => new Promise(() => {}))
+    await ate(inicio, 320_000)
+    expect(m.episodioAtivo.mock.calls.length).toBe(base + 16)
+    await ate(inicio, 620_000)
+    expect(m.episodioAtivo.mock.calls.length).toBe(base + 16)
+    expect(listas()).toEqual(listasAntes)
+  })
+
+  test('sonda-so-le-o-episodio: no hook, a carga (episódio e listas) continua o mesmo objeto depois das sondas', async () => {
+    const b = bancoDeTeste({ teste: EP_A })
+    const canal = criarCanalFalso()
+    const vistos: AoVivo[] = []
+    function ComSonda() {
+      const canais = canal.canais(EU)
+      vistos.push(useAoVivo({ repo: b.repo, preparacao: b.preparacao, canais, usuario: USUARIO, papel: 'equipe', reavaliar: () => {}, aoVoltarAVer: SEM_VOLTA, sondarProjeto: true }))
+      return null
+    }
+    const inicio = Date.now()
+    render(<ComSonda />)
+    await ateQue(() => vistos.at(-1)?.episodio?.id === EP_A && vistos.at(-1)?.ultimaRespostaEm !== null)
+    const { listas, episodio } = vistos.at(-1) as AoVivo
+    const base = b.episodioAtivo.mock.calls.length
+    await ate(inicio, 3 * CONSULTA_DO_PROJETO_MS)
+    expect(b.episodioAtivo.mock.calls.length).toBe(base + 3)
+    const depois = vistos.at(-1) as AoVivo
+    expect(depois.listas).toBe(listas)
+    expect(depois.episodio).toBe(episodio)
+    expect(depois.ultimaRespostaEm).toBe(inicio + 3 * CONSULTA_DO_PROJETO_MS)
+  })
+
+  test('sonda-falha-nao-reavalia: sondas rejeitadas não chamam reavaliar(), nem o recuo, nem a consultar()', async () => {
+    const inicio = Date.now()
+    const m = montarEpisodio({ teste: EP_A })
+    const cenas = vi.spyOn(m.preparacao.cenas, 'listar')
+    await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+    const base = m.episodioAtivo.mock.calls.length
+    const cenasAntes = cenas.mock.calls.length
+    m.episodioAtivo.mockImplementation(async () => {
+      throw new ErroDoAoVivo('negado')
+    })
+    await ate(inicio, 300_000)
+    // só as 15 sondas: nenhuma nova tentativa de 5 s, 10 s… (o recuo da consultar) e nenhuma releitura das listas
+    expect(m.episodioAtivo.mock.calls.length).toBe(base + 15)
+    expect(cenas.mock.calls.length).toBe(cenasAntes)
+    expect(m.reavaliar).not.toHaveBeenCalled()
+    expect(screen.queryByText(TEXTO_DO_EPISODIO.falhaAoCarregar)).toBeNull()
+    // os comandos continuam habilitados (a sonda não mexe na carga nem no `podeComandar`)
+    expect((within(secao('Comandos')).getByRole('button', { name: '✂️ CLIPE' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  test('sonda-parada-escondida: página escondida → nenhuma sonda; de volta → recomeça; desmontar → nada agendado', async () => {
+    const visibilidade = (estado: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { value: estado, configurable: true })
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+    const inicio = Date.now()
+    const m = montarEpisodio({ teste: EP_A })
+    try {
+      await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+      const base = m.episodioAtivo.mock.calls.length
+      visibilidade('hidden')
+      await ate(inicio, 300_000)
+      expect(m.episodioAtivo.mock.calls.length).toBe(base)
+      visibilidade('visible')
+      const volta = Date.now()
+      await ate(volta, CONSULTA_DO_PROJETO_MS - 1)
+      expect(m.episodioAtivo.mock.calls.length).toBe(base)
+      await ate(volta, CONSULTA_DO_PROJETO_MS)
+      expect(m.episodioAtivo.mock.calls.length).toBe(base + 1)
+      // desmontar: nenhum agendamento sobra (nem a sonda, nem o tique do checklist)
+      m.tela.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+      await ate(volta, 10 * CONSULTA_DO_PROJETO_MS)
+      expect(m.episodioAtivo.mock.calls.length).toBe(base + 1)
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    }
+  })
+
+  test('versao-de-presenca-recusada-na-aba: a versão de uma presença que o leitor estrito recusa conta, e o aparelho não aparece conectado', async () => {
+    const m = montar({ dispositivos: [CAMERA_PAREADA, PALCO_PAREADO] })
+    await ateQue(() => screen.queryByRole('cell', { name: 'PC do estúdio' }) !== null)
+    // um deploy futuro com a presença numa forma nova (chave a mais): o leitor estrito recusa, o tolerante lê a versão
+    presencaNa(m, { [SESSAO_ANTIGA]: [{ tipo: 'camera', dispositivoId: CAMERA, versao: 'abc1234', obs: null, formaNova: true }] })
+    await ateQue(() => itens().some(([t]) => t.startsWith('1 aparelho')))
+    expect(itemQueComeca('1 aparelho')).toEqual(['1 aparelho está em outra versão do app: recarregue-o.', 'pendente'])
+    expect(within(linhaDe('Celular de gravação')).getAllByRole('cell')[2].querySelector('.dispositivos__situacao')?.textContent).toBe('Desconectado')
+    expect(within(linhaDe('Celular de gravação')).getByText(TEXTO_DO_CHECKLIST_COMPLETO.versaoDaLinha)).toBeTruthy()
+    // a mesma versão do painel numa presença recusada não conta como diferente
+    presencaNa(m, { [SESSAO_ANTIGA]: [{ tipo: 'camera', dispositivoId: CAMERA, versao: 'local', obs: null, formaNova: true }] })
+    await ateQue(() => itens().some(([t]) => t === TEXTO_DO_CHECKLIST_NOVO.versao))
+    expect(screen.queryByText(TEXTO_DO_CHECKLIST_COMPLETO.versaoDaLinha)).toBeNull()
+    // um aparelho com duas entradas de presença (duas abas da mesma sessão) conta como 1, não 2 (revisão da T6, N3); a
+    // espera parte do item pronto, então a primeira contagem que aparece é a desta presença
+    presencaNa(m, { [SESSAO_ANTIGA]: [{ tipo: 'camera', dispositivoId: CAMERA, versao: 'abc1234', obs: null }, { tipo: 'camera', dispositivoId: CAMERA, versao: 'abc1234', obs: null, formaNova: true }] })
+    await ateQue(() => itens().some(([t]) => /^\d+ aparelho/.test(t)))
+    expect(itens().some(([t]) => t === TEXTO_DO_CHECKLIST_NOVO.versao)).toBe(false)
+    expect(itens().filter(([t]) => /^\d+ aparelho/.test(t)).map(([t]) => t)).toEqual(['1 aparelho está em outra versão do app: recarregue-o.'])
+    // membro presente sem versão (o painel) não deixa o item pendente (revisões da T3 e da T4)
+    presencaNa(m, { [EU]: [{ tipo: 'membro', papel: 'equipe' }], [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, versao: 'local', obs: OBS_PRONTO }] })
+    await ateQue(() => itens().some(([t]) => t === TEXTO_DO_CHECKLIST_NOVO.versao))
+    expect(within(linhaDe('PC do estúdio')).getAllByRole('cell')[2].querySelector('.dispositivos__situacao')?.textContent).toBe('Conectado')
+    expect(itemQueComeca('Todos os aparelhos')).toEqual([TEXTO_DO_CHECKLIST_NOVO.versao, 'pronto'])
+  })
+
+  test('iniciar-com-pendencia-confirma: com pendência, "Iniciar mesmo assim"; Cancelar não chama; sem pendência, a confirmação de sempre', async () => {
+    const m = montarEpisodio()
+    await ateQue(() => screen.queryByLabelText(TEXTO_DO_EPISODIO.escolha) !== null)
+    fireEvent.change(seletor(), { target: { value: EP_B } })
+    fireEvent.click(botao('Iniciar o ao vivo'))
+    const pendentes = Number(/^(\d+)/.exec(resumoNoTopo() ?? '')?.[1])
+    expect(pendentes).toBeGreaterThan(0)
+    expect(screen.getByText(TEXTO_DO_CHECKLIST_COMPLETO.comPendencias(pendentes))).toBeTruthy()
+    expect(TEXTO_DO_CHECKLIST_COMPLETO.comPendencias(3)).toBe('Há 3 pendências no checklist. Iniciar mesmo assim?')
+    expect(TEXTO_DO_CHECKLIST_COMPLETO.comPendencias(1)).toBe('Há 1 pendência no checklist. Iniciar mesmo assim?')
+    expect(screen.queryByRole('button', { name: 'Confirmar início' })).toBeNull()
+    fireEvent.click(botao('Cancelar'))
+    await ateQue(() => screen.queryByRole('button', { name: 'Iniciar mesmo assim' }) === null)
+    expect(m.iniciar).not.toHaveBeenCalled()
+    fireEvent.click(botao('Iniciar o ao vivo'))
+    fireEvent.click(botao('Iniciar mesmo assim'))
+    await ateQue(() => screen.queryByText(TEXTO_DO_EPISODIO.iniciado) !== null)
+    expect(m.iniciar).toHaveBeenCalledTimes(1)
+    expect(m.iniciar).toHaveBeenCalledWith(EP_B)
+    cleanup()
+    // sem pendência (tudo automático pronto e as 4 marcações): a confirmação do título, sem o aviso de pendências
+    const n = montarEpisodio({ dispositivos: TODOS })
+    await ateQue(() => screen.queryByRole('cell', { name: 'PC do estúdio' }) !== null)
+    presencaNa(n, presencaPronta())
+    marcarTodos()
+    await ateQue(() => resumoNoTopo() === 'Tudo pronto')
+    fireEvent.change(seletor(), { target: { value: EP_B } })
+    fireEvent.click(botao('Iniciar o ao vivo'))
+    expect(screen.queryByRole('button', { name: 'Iniciar mesmo assim' })).toBeNull()
+    expect(screen.queryByText(/pendênc/)).toBeNull()
+    fireEvent.click(botao('Confirmar início'))
+    await ateQue(() => n.iniciar.mock.calls.length === 1)
+    expect(n.iniciar).toHaveBeenCalledWith(EP_B)
+  })
+
+  test('resumo-do-ensaio: copia o texto puro de resumoDoEnsaio; falha ou ausência → "Copie o texto abaixo." e o texto só de leitura', async () => {
+    const consoles = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => vi.spyOn(console, k))
+    const r = criarRegistroFalso()
+    r.responder({ entradas: [entradaDoRegistro(1, 'Aviso SENTINELA'), { ...entradaDoRegistro(2, 'Outro'), origem: 'gesto', acao: 'clipe', aviso: null }], cursor: null, cheia: false })
+    const writeText = vi.fn(async (_t: string) => {})
+    const RÓTULO = '<b>PC SENTINELA</b>'
+    const b = bancoDeTeste({ teste: EP_A, dispositivos: [CAMERA_PAREADA, { ...PALCO_PAREADO, rotulo: RÓTULO }, OBS_CAM_PAREADA] })
+    const canal = criarCanalFalso()
+    const tela = render(
+      <AbaComEstudio repo={b.repo} {...propsDoAoVivo(canal.canais(EU), { preparacao: b.preparacao, registro: r.leitor })} origem={ORIGEM} reavaliar={vi.fn()} copiar={writeText} />,
+    )
+    await ateQue(() => screen.queryByText('aviso no ar: Aviso SENTINELA') !== null)
+    act(() => canal.sincronizarPresenca('estudio', presencaPronta({ versao: 'abc1234', bateria: 0.333 })))
+    await ateQue(() => itens().some(([t]) => t.startsWith('1 aparelho')))
+    fireEvent.click(botao(TEXTO_DO_CHECKLIST_COMPLETO.copiarResumo))
+    await ateQue(() => screen.queryByText(TEXTO_DO_CHECKLIST_COMPLETO.resumoCopiado) !== null)
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const texto = writeText.mock.calls[0][0]
+    // o texto de `resumoDoEnsaio` com os dados da aba: só tipos, situações e contagens
+    expect(texto.split('\n').filter((l) => !l.startsWith('Data: ')).slice(0, 4)).toEqual(['Resumo do ensaio (RevoCast Câmeras)', 'Versão do painel: local', 'Modo: teste', 'Checklist:'])
+    expect(texto).toContain('- camera: conectado; versão diferente da do painel; vídeo conectado, tela travada, bateria 33%')
+    expect(texto).toContain('- obs_palco: conectado; versão igual à do painel')
+    expect(texto).toContain('- pendente: 1 aparelho está em outra versão do app: recarregue-o.')
+    expect(texto).toContain(`- pendente: ${TEXTO_DO_CHECKLIST.itensFixos[0]}`)
+    expect(texto).toContain('Ações: 2 ações carregadas na tela')
+    expect(texto).toContain('- gesto/clipe: 1')
+    expect(texto).toContain('- toque/proximo_aviso: 1')
+    expect(texto).toBe(
+      resumoDoEnsaio({
+        quando: new Date(),
+        versao: 'local',
+        modo: 'teste',
+        itens: itens().map(([t, s]) => ({ texto: t, situacao: s as 'pronto' | 'pendente' })).concat(TEXTO_DO_CHECKLIST.itensFixos.map((t) => ({ texto: t, situacao: 'pendente' as const }))),
+        dispositivos: [
+          { tipo: 'camera', conectado: true, versaoIgual: false, video: { estado: 'conectado', telaLigada: 'travada', bateria: 0.333 }, gestos: null },
+          { tipo: 'obs_palco', conectado: true, versaoIgual: true, video: null, gestos: null },
+          { tipo: 'obs_camera', conectado: true, versaoIgual: true, video: { estado: 'conectado', telaLigada: null, bateria: null }, gestos: null },
+        ],
+        acoes: [entradaDoRegistro(1, 'x'), { ...entradaDoRegistro(2, 'x'), origem: 'gesto', acao: 'clipe', aviso: null }],
+      }),
+    )
+    // nenhum dado pessoal: rótulo, nome, título, uid, id
+    for (const proibido of ['SENTINELA', 'Ana', 'Celular de gravação', 'Ensaio geral', SESSAO_ANTIGA, CAMERA, EP_A, '@']) expect(texto).not.toContain(proibido)
+    tela.unmount()
+    // área de transferência negada: a frase fixa e o texto num `textarea` só de leitura (nada vira HTML)
+    for (const copiar of [vi.fn(async (_t: string): Promise<void> => Promise.reject(new Error('<img src=x onerror=alert(1)> NotAllowedError'))), null]) {
+      const c = criarCanalFalso()
+      const t = render(<AbaComEstudio repo={b.repo} {...propsDoAoVivo(c.canais(EU), { preparacao: b.preparacao })} origem={ORIGEM} reavaliar={vi.fn()} copiar={copiar} />)
+      await ateQue(() => screen.queryByRole('cell', { name: RÓTULO }) !== null)
+      fireEvent.click(botao(TEXTO_DO_CHECKLIST_COMPLETO.copiarResumo))
+      await ateQue(() => screen.queryByText(TEXTO_DO_CHECKLIST_COMPLETO.copieOTexto) !== null)
+      const area = screen.getByRole('textbox', { name: TEXTO_DO_CHECKLIST_COMPLETO.rotuloDoResumo }) as HTMLTextAreaElement
+      expect(area.tagName).toBe('TEXTAREA')
+      expect(area.readOnly).toBe(true)
+      expect(area.value.startsWith('Resumo do ensaio (RevoCast Câmeras)\n')).toBe(true)
+      if (copiar !== null) expect(area.value).toBe(copiar.mock.calls[0]?.[0])
+      expect(area.value).not.toContain('SENTINELA')
+      expect(document.body.textContent).not.toContain('NotAllowedError')
+      expect(document.querySelector('img[src="x"]')).toBeNull()
+      expect(TEXTO_DO_CHECKLIST_COMPLETO.copieOTexto).toBe('Copie o texto abaixo.')
+      t.unmount()
+    }
+    for (const espia of consoles) expect(espia).not.toHaveBeenCalled()
+  })
+
+  test('um-aviso-por-vez: erro do interruptor e depois erro do envio → um só role="alert", com o texto do último', async () => {
+    const m = montarEpisodio({ teste: EP_A })
+    await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+    act(() =>
+      m.canal.entregar(`episodio:${EP_A}:estado`, 'estado', { episodioId: EP_A, modo: 'teste', cenaObs: null, avisoId: null, avisoAte: null, ultimo: null, obs: OBS_OK, gestosLigados: false, versao: 'local', remetente: SESSAO_PALCO }),
+    )
+    const interruptor = () => within(secao('Comandos')).getByRole('switch', { name: TEXTO_DOS_GESTOS.interruptor }) as HTMLButtonElement
+    await ateQue(() => !interruptor().disabled)
+    const alertas = () => within(secao('Comandos')).queryAllByRole('alert')
+    m.dispositivos.definirGestosLigados.mockRejectedValueOnce(new ErroDoAoVivo('limite'))
+    fireEvent.click(interruptor())
+    await ateQue(() => alertas().length > 0)
+    expect(alertas().map((a) => a.textContent)).toEqual([TEXTO_DOS_GESTOS.limite])
+    m.canal.responderEnvio('falhou')
+    fireEvent.click(within(secao('Comandos')).getByRole('button', { name: '✂️ CLIPE' }))
+    await ateQue(() => alertas()[0]?.textContent !== TEXTO_DOS_GESTOS.limite)
+    expect(alertas().map((a) => a.textContent)).toEqual(['O comando não foi enviado. Tente de novo.'])
+    // e ao contrário: o erro do interruptor depois do envio substitui o texto, ainda numa região só
+    m.dispositivos.definirGestosLigados.mockRejectedValueOnce(new ErroDoAoVivo('negado'))
+    fireEvent.click(interruptor())
+    await ateQue(() => alertas()[0]?.textContent === TEXTO_DOS_GESTOS.negado)
+    expect(alertas()).toHaveLength(1)
+    // o interruptor não desenha `Mensagem` própria
+    expect(secao('Comandos').querySelector('.interruptor-dos-gestos [role="alert"], .interruptor-dos-gestos .mensagem')).toBeNull()
+  })
+
+  test('checklist-sem-estouro: marcações de 44 px, resumo e resumo do ensaio sem estouro em 320 px (regras do base.css)', async () => {
+    const css = await lerArquivoDoRepositorio('src/shared/styles/base.css')
+    const regra = (seletor: string) => {
+      const i = css.indexOf(`${seletor} {`)
+      expect(i, seletor).toBeGreaterThanOrEqual(0)
+      return css.slice(i, css.indexOf('}', i))
+    }
+    expect(regra('.checklist__marcacao')).toMatch(/min-height:\s*44px/)
+    expect(regra('.checklist__marcacao input')).toMatch(/width:\s*24px/)
+    expect(regra('.checklist__marcacao span')).toMatch(/overflow-wrap:\s*anywhere/)
+    expect(regra('.checklist__resumo')).toMatch(/font-weight/)
+    expect(regra('.botao--checklist')).toMatch(/min-height:\s*44px/)
+    expect(regra('.resumo-do-ensaio__texto')).toMatch(/max-width:\s*100%/)
+    expect(regra('.resumo-do-ensaio__texto')).toMatch(/box-sizing:\s*border-box/)
+    expect(regra('.dispositivos__versao')).toMatch(/overflow-wrap:\s*anywhere/)
+    // só variáveis de `tokens.css` nas cores das regras novas
+    const novas = css.slice(css.indexOf('/* E6, Tarefa 6'))
+    expect(novas).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(/i)
+  })
+})
+
+vi.mock('../versao', () => ({ VERSAO_DO_APP: 'local' }))

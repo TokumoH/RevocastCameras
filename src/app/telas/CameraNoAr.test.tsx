@@ -6,6 +6,7 @@ import { PRESENCA_MINIMA_MS } from '../../domains/captura/sinais'
 import type { EstadoDoVideo } from '../../domains/captura/sinais'
 import type { CanalDeVideo } from '../../domains/captura/portas'
 import type { RespostaDoGesto } from '../../domains/captura/gestos'
+import { fraseDaVersao } from '../../domains/aovivo/checklist'
 import type { ServicosDoDispositivo } from '../servicos'
 import { lerArquivoDoRepositorio } from '../lerArquivoDoRepositorio'
 import { criarFalsos, criarFalsosDeDispositivo } from '../servicosFalsos'
@@ -183,7 +184,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     expect(main?.classList.contains('tela-preta')).toBe(true)
     expect(screen.getByRole('img', { name: frase }).classList.contains('ponto-da-camera')).toBe(true)
     // nenhum texto além da frase da situação (e do botão da prévia, com a câmera ligada)
-    expect(main?.textContent).toBe(frase + (m.d.video.camera.ligada() ? TEXTO_DA_CAMERA.previa : ''))
+    expect(main?.textContent).toBe(frase + (m.d.video.camera.ligada() ? TEXTO_DA_CAMERA.previa : '') + (estado === 'aguardando_toque' ? '' : fraseDaVersao('abc1234')))
     // depois do status, a tela volta a ficar preta (só as situações que pedem ação continuam escritas)
     await esperar(STATUS_VISIVEL_MS + 100)
     expect(m.r.container.querySelector('video')).toBeNull()
@@ -924,7 +925,7 @@ describe('/camera no ar: gestos (PLA-006, D5, D8, D10–D12; Tarefa 8)', () => {
     await esperar(STATUS_VISIVEL_MS + 100)
     await tocar(m)
     expect(m.r.container.querySelector('.status-dos-gestos')).toBeNull()
-    expect(m.main()?.textContent).toBe(TEXTO_DA_CAMERA.conectado + TEXTO_DA_CAMERA.previa)
+    expect(m.main()?.textContent).toBe(TEXTO_DA_CAMERA.conectado + TEXTO_DA_CAMERA.previa + fraseDaVersao('abc1234'))
   })
 
   test('pagina-escondida-para: visibilitychange para hidden → fechar; voltar a ver → recomeça', async () => {
@@ -1178,3 +1179,31 @@ describe('/camera no ar: gestos (PLA-006, D5, D8, D10–D12; Tarefa 8)', () => {
 // E6 (Tarefa 4, revisão I1): a versão do build simulada (o `vi.mock` sobe para o topo), para o teste não depender de
 // `VERCEL_GIT_COMMIT_SHA` no ambiente e provar que a rota leva a versão da página, não a que ela escreve na presença
 vi.mock('../versao', () => ({ VERSAO_DO_APP: 'abc1234' }))
+
+describe('/camera: a versão no status do toque (PLA-007, Tarefa 6; D7)', () => {
+  const VERSAO = 'Versão do app: abc1234'
+
+  test('versao-no-status: o toque mostra a versão por 3 s com o status; sem toque, a tela preta não a mostra', async () => {
+    const m = montar()
+    await conectar(m)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STATUS_VISIVEL_MS + 100)
+    })
+    expect(screen.queryByText(VERSAO)).toBeNull()
+    await tocar(m)
+    expect(screen.getByText(VERSAO).className).toContain('status-da-camera')
+    expect(screen.getByText(TEXTO_DA_CAMERA.conectado)).toBeTruthy()
+    // as mesmas margens do `status-por-3s`: some junto com o status
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STATUS_VISIVEL_MS - 200)
+    })
+    expect(screen.queryByText(VERSAO)).not.toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    expect(screen.queryByText(VERSAO)).toBeNull()
+    expect(m.main()?.textContent).toBe('')
+    expect(fraseDaVersao('abc1234')).toBe(VERSAO)
+    expect(fraseDaVersao('<b>x</b>')).toBe('Versão do app: desconhecida')
+  })
+})

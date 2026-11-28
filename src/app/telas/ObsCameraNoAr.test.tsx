@@ -910,3 +910,41 @@ describe('/obs/camera: gestos no computador (PLA-006, D5, D8, D11, D12; Tarefa 8
 // E6 (Tarefa 4, revisão I1): a versão do build simulada (o `vi.mock` sobe para o topo), para o teste não depender de
 // `VERCEL_GIT_COMMIT_SHA` no ambiente e provar que a rota leva a versão da página, não a que ela escreve na presença
 vi.mock('../versao', () => ({ VERSAO_DO_APP: 'abc1234' }))
+
+describe('/obs/camera: a versão no selo (PLA-007, Tarefa 6; D7)', () => {
+  /** Espera a condição (VER-068): 1 ms do relógio falso por vez, com teto. */
+  const ateQue = async (condicao: () => boolean) => {
+    for (let i = 0; !condicao(); i++) {
+      if (i > 5000) throw new Error('a condição não chegou')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+    }
+  }
+  const VERSAO = 'Versão do app: abc1234'
+
+  test('versao-no-selo: tecla s com a saída parada → a versão no selo; no ar → nada; uma guarda por rota', async () => {
+    const adicionados = vi.spyOn(window, 'addEventListener')
+    const obs = instalarObs()
+    const m = montar()
+    await conectar(m)
+    expect(m.r.container.textContent).toBe('')
+    tecla('s')
+    await ateQue(() => screen.queryByText(VERSAO) !== null)
+    expect(screen.getByText(VERSAO).closest('.selo-do-palco')).not.toBeNull()
+    expect(screen.getByText(TEXTO_DA_OBS_CAMERA.conectado)).toBeTruthy()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SELO_VISIVEL_MS)
+    })
+    expect(screen.queryByText(VERSAO)).toBeNull()
+    obs.mudarStatus({ streaming: true })
+    tecla('s')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000)
+    })
+    expect(screen.queryByText(VERSAO)).toBeNull()
+    expect(m.r.container.querySelector('.selo-do-palco')).toBeNull()
+    const saidas = adicionados.mock.calls.filter(([tipo]) => (EVENTOS_DE_SAIDA as readonly string[]).includes(String(tipo)))
+    expect(saidas).toHaveLength(EVENTOS_DE_SAIDA.length)
+  })
+})

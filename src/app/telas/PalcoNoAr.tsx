@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { fraseDaVersao } from '../../domains/aovivo/checklist'
 import { Revogados } from '../../domains/aovivo/mensagens'
 import { criarPalco } from '../../domains/aovivo/palco'
 import type { CanalDeGestosDoPalco, CanalDoControle, CanalDoEstado, EstadoDoCanal, RepositorioDoPalco } from '../../domains/aovivo/portas'
@@ -694,6 +695,8 @@ export function PalcoNoAr({
         <p className="selo-do-palco" role="status">
           <span>{TEXTO_DO_PALCO.pareado(dispositivo.rotulo)}</span>
           <span>{carga === null ? TEXTO_DO_PALCO.aguardando : modo === 'teste' ? TEXTO_DO_PALCO.teste(carga.episodio.titulo) : TEXTO_DO_PALCO.aoVivo(carga.episodio.titulo)}</span>
+          {/* PLA-007, D7: a versão só no selo (saída parada, a guarda da rota); nunca na Fonte no ar */}
+          <span>{fraseDaVersao(VERSAO_DO_APP)}</span>
         </p>
       )}
       {vista.config && (

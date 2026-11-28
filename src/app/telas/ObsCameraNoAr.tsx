@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { fraseDaVersao } from '../../domains/aovivo/checklist'
 import { Revogados } from '../../domains/aovivo/mensagens'
 import type { EstadoDoCanal } from '../../domains/aovivo/portas'
 import type { EstadoDosGestos, SituacaoDosGestos } from '../../domains/captura/gestos'
@@ -13,6 +14,7 @@ import type { ServicosDoDispositivo } from '../servicos'
 import { acompanharEstudio, gestosNaPresenca } from '../useDispositivo'
 import type { DispositivoPareado } from '../useDispositivo'
 import { acompanharGestos, criarCanalDeGestosComutavel, relogioDosGestos } from '../useGestos'
+import { VERSAO_DO_APP } from '../versao'
 import type { GuardaDaRota } from './TelaDeDispositivo'
 import { VideoDoFluxo } from './VideoDoFluxo'
 
@@ -399,6 +401,8 @@ export function ObsCameraNoAr({
           <span>{TEXTO_DA_OBS_CAMERA.pareado(dispositivo.rotulo)}</span>
           <span>{fraseDoSelo(vista.estado)}</span>
           {vista.gestos !== null && <span>{FRASES_DOS_GESTOS[vista.gestos.estado]}</span>}
+          {/* PLA-007, D7: a versão só no selo (saída parada, a guarda da rota); nunca na Fonte no ar */}
+          <span>{fraseDaVersao(VERSAO_DO_APP)}</span>
         </p>
       )}
     </div>

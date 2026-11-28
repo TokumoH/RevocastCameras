@@ -1103,3 +1103,116 @@ describe('/controle: interruptor e confirmação dos gestos (E5, Tarefa 7)', () 
     expect(interruptor().compareDocumentPosition(avisos) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
+
+/*
+ * E6, Tarefa 6 (PLA-007, D7, D11, D15): a versão do palco no `/controle` (pelo `versaoDoPalco` do `useAoVivo`), nenhuma
+ * consulta periódica (a sonda do projeto é só da aba Ao vivo) e uma região de aviso no `PainelDeComandos`. A versão desta
+ * página é `local` (o `vi.mock` de `../versao` no fim do arquivo). Esperas por condição ou pelo relógio falso até o instante.
+ */
+describe('/controle: versão do palco, sem consulta periódica e um aviso por vez (PLA-007, Tarefa 6)', () => {
+  /** Anda o relógio falso (`setTimeout`) até `ms` adiante, resolvendo as promessas entre os agendamentos. */
+  const andar = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  }
+  /** Espera a condição (VER-068): 1 ms do relógio falso por vez, com teto. */
+  const ateQue = async (condicao: () => boolean) => {
+    for (let i = 0; !condicao(); i++) {
+      if (i > 500) throw new Error('a condição não chegou')
+      await andar(1)
+    }
+  }
+  const frase = () => screen.queryByText(TEXTO_DO_CONTROLE.palcoEmOutraVersao)
+
+  test('versao-diferente-avisa: estado com versão diferente → a frase; igual → nada; troca de episódio zera; estado recusado também avisa', async () => {
+    expect(TEXTO_DO_CONTROLE.palcoEmOutraVersao).toBe('O palco está em outra versão do app: recarregue a Fonte do palco ou esta página.')
+    const m = montar()
+    await ateQue(() => screen.queryByRole('button', { name: '✂️ CLIPE' }) !== null && m.canal.abertos().includes(estadoT()))
+    palcoPresente(m)
+    // estado válido com a mesma versão desta página: nada
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr({ cenaObs: 'Cena Geral' })))
+    await ateQue(() => screen.queryByText('Geral', { selector: 'strong' }) !== null)
+    expect(frase()).toBeNull()
+    // estado válido com outra versão: a frase fixa (e o estado no ar entra normalmente)
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr({ cenaObs: 'Cena Close', versao: 'abc1234' })))
+    await ateQue(() => frase() !== null)
+    expect(screen.getByText('Close', { selector: 'strong' })).toBeTruthy()
+    expect(frase()?.getAttribute('role')).toBe('status')
+    // de volta à mesma versão: some
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr({ versao: 'local' })))
+    await ateQue(() => frase() === null)
+    // troca de episódio: a versão do palco zera e nada aparece até o estado novo
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr({ versao: 'abc1234' })))
+    await ateQue(() => frase() !== null)
+    m.definirAtivo({ id: EP2, modo: 'ao_vivo' })
+    act(() => m.canal.entregar('estudio', 'episodio_ativo_mudou', { remetente: OUTRO }))
+    await ateQue(() => screen.queryByText('Programa de sexta') !== null && m.canal.abertos().includes(estadoT(EP2)))
+    expect(frase()).toBeNull()
+    // pela `aoVersaoDoEstado`: um estado que o leitor estrito recusa (chave a mais, de um deploy futuro) traz a versão,
+    // e só ela: nenhum estado no ar novo entra
+    act(() => m.canal.entregar(estadoT(EP2), 'estado', { ...estadoNoAr({ episodioId: EP2, modo: 'ao_vivo', cenaObs: 'Cena Close', versao: 'abc1234' }), formaNova: true }))
+    await ateQue(() => frase() !== null)
+    expect(screen.queryByText('Close', { selector: 'strong' })).toBeNull()
+    expect(m.reavaliar).not.toHaveBeenCalled()
+  })
+
+  test('versao-e-erro-de-envio: a frase da versão é `status`; com o erro do envio na tela, um só role="alert" (revisão da T6, N1)', async () => {
+    const m = montar()
+    await ateQue(() => screen.queryByRole('button', { name: '✂️ CLIPE' }) !== null && m.canal.abertos().includes(estadoT()))
+    palcoPresente(m)
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr({ versao: 'abc1234' })))
+    await ateQue(() => frase() !== null)
+    m.canal.responderEnvio('falhou')
+    fireEvent.click(botao('✂️ CLIPE'))
+    await ateQue(() => screen.queryByText(TEXTO_DO_CONTROLE.falhou) !== null)
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([TEXTO_DO_CONTROLE.falhou])
+    expect(frase()?.getAttribute('role')).toBe('status')
+  })
+
+  test('controle-sem-consulta-periodica: 5 min aberto e visível, episodioAtivo() só nas consultas que já existiam', async () => {
+    const m = montar()
+    await ateQue(() => screen.queryByRole('button', { name: '✂️ CLIPE' }) !== null)
+    palcoPresente(m)
+    const depoisDeMontar = m.episodioAtivo.mock.calls.length
+    expect(depoisDeMontar).toBe(1)
+    expect(document.visibilityState).toBe('visible')
+    await andar(300_000)
+    expect(m.episodioAtivo.mock.calls.length).toBe(depoisDeMontar)
+    // as consultas de antes continuam: voltar a ver consulta uma vez
+    act(() => m.voltar())
+    await ateQue(() => m.episodioAtivo.mock.calls.length === depoisDeMontar + 1)
+    await andar(300_000)
+    expect(m.episodioAtivo.mock.calls.length).toBe(depoisDeMontar + 1)
+  })
+
+  test('um-aviso-por-vez: erro do interruptor e depois erro do envio → um só role="alert", com o texto do último', async () => {
+    const m = montar()
+    await ateQue(() => screen.queryByRole('button', { name: '✂️ CLIPE' }) !== null && m.canal.abertos().includes(estadoT()))
+    palcoPresente(m)
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr({ gestosLigados: false })))
+    const interruptor = () => screen.getByRole('switch', { name: TEXTO_DOS_GESTOS.interruptor }) as HTMLButtonElement
+    await ateQue(() => !interruptor().disabled)
+    const alertas = () => screen.queryAllByRole('alert')
+    expect(alertas()).toEqual([])
+    m.definirGestosLigados.mockRejectedValueOnce(new ErroDoAoVivo('estado_invalido'))
+    fireEvent.click(interruptor())
+    await ateQue(() => alertas().length > 0)
+    expect(alertas().map((a) => a.textContent)).toEqual([TEXTO_DOS_GESTOS.estadoInvalido])
+    m.canal.responderEnvio('sem_resposta')
+    fireEvent.click(botao('✂️ CLIPE'))
+    await ateQue(() => alertas()[0]?.textContent === TEXTO_DO_CONTROLE.semResposta)
+    expect(alertas()).toHaveLength(1)
+    // um envio que dá certo depois limpa a região; o interruptor apagando a dele não apaga o erro de um envio
+    m.canal.responderEnvio('falhou')
+    fireEvent.click(botao('🔖 MARCAR'))
+    await ateQue(() => alertas()[0]?.textContent === TEXTO_DO_CONTROLE.falhou)
+    m.definirGestosLigados.mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    fireEvent.click(interruptor()) // o toque novo apaga só a frase do interruptor (não há): o erro do envio fica
+    await ateQue(() => interruptor().disabled)
+    expect(alertas().map((a) => a.textContent)).toEqual([TEXTO_DO_CONTROLE.falhou])
+    expect(document.querySelector('.interruptor-dos-gestos [role="alert"], .interruptor-dos-gestos .mensagem')).toBeNull()
+  })
+})
+
+vi.mock('../versao', () => ({ VERSAO_DO_APP: 'local' }))

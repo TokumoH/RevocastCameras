@@ -10,6 +10,7 @@ import type { Dependencias } from '../dependencias'
 import { GuardaDeMembro } from '../GuardaDeMembro'
 import type { ServicosDeAoVivo } from '../servicos'
 import { useAoVivo } from '../useAoVivo'
+import { VERSAO_DO_APP } from '../versao'
 
 /** Frases fixas do `/controle` (D15, N3); as do envio vêm de `TEXTO_DOS_COMANDOS`. */
 export const TEXTO_DO_CONTROLE = Object.freeze({
@@ -22,6 +23,8 @@ export const TEXTO_DO_CONTROLE = Object.freeze({
   semAcesso: TEXTO_DO_CANAL.semAcesso,
   semResposta: TEXTO_DOS_COMANDOS.semResposta,
   falhou: TEXTO_DOS_COMANDOS.falhou,
+  /** O `versao` do estado do palco difere da desta página (PLA-007, D7; revisão 3, R2-N2). */
+  palcoEmOutraVersao: 'O palco está em outra versão do app: recarregue a Fonte do palco ou esta página.',
 } as const)
 
 /**
@@ -61,6 +64,9 @@ export function ConteudoDoControle({
   // A exceção é desligar os gestos (E5, VER-064): com o último estado no ar = ligados, o switch pede `false` mesmo sem
   // canal (a função vai por HTTP; o banco nunca nega o desligar, PLA-006 I10). Ligar segue `av.podeComandar`.
   const aviso = avisoDoCanal(av.canal)
+  // PLA-007, D7 (revisão 3, R2-N2): a versão do palco vem do `useAoVivo` (a alça `aoVersaoDoEstado` do `:estado`, inclusive
+  // a de um estado recusado pelo leitor estrito), zerada na troca de episódio; esta página compara com a sua
+  const palcoEmOutraVersao = av.versaoDoPalco !== null && av.versaoDoPalco !== VERSAO_DO_APP
 
   return (
     <main className="tela controle">
@@ -70,6 +76,8 @@ export function ConteudoDoControle({
         {aviso !== null && <Mensagem tom={aviso.tom}>{aviso.texto}</Mensagem>}
         {aviso === null && av.carregado && av.episodio !== null && !av.palcoPresente && <Mensagem tom="erro">{TEXTO_DO_CONTROLE.palcoAusente}</Mensagem>}
         {av.falhaAoCarregar && <Mensagem tom="erro">{TEXTO_DO_CONTROLE.falhaAoCarregar}</Mensagem>}
+        {/* `status`, nunca `alert`: a região de aviso dos comandos é a única urgente (D11; revisão da T6, N1) */}
+        {palcoEmOutraVersao && <Mensagem tom="info">{TEXTO_DO_CONTROLE.palcoEmOutraVersao}</Mensagem>}
         {!av.carregado ? (
           <p>{TEXTO_DO_CONTROLE.carregando}</p>
         ) : av.episodio === null ? (

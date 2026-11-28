@@ -226,3 +226,12 @@ export function resumoDoEnsaio(d: DadosDoEnsaio): string {
     ...[...contagem].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([chave, n]) => `- ${chave}: ${n}`),
   ].join('\n')
 }
+
+/**
+ * A versão como as telas a mostram (PLA-007, D7; Tarefa 6): no selo da tecla `s` das Fontes do OBS (só com a saída
+ * parada, a guarda da rota), no status de 3 s do toque no `/camera` e no rodapé do checklist da aba Ao vivo. Frase fixa;
+ * a versão passa por `lerVersao` (fora da forma → "desconhecida").
+ */
+export function fraseDaVersao(versao: unknown): string {
+  return `Versão do app: ${lerVersao(versao) ?? 'desconhecida'}`
+}

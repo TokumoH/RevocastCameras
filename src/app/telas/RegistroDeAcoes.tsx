@@ -68,6 +68,8 @@ export interface PropsDoRegistro {
   aoResponder?: () => void
   /** Nível do título (padrão 2: seção da aba Ao vivo; 3 dentro da lista da aba Episódios). */
   nivelDoTitulo?: 2 | 3
+  /** As ações carregadas na tela, a cada mudança da lista: a aba Ao vivo conta-as no resumo do ensaio (D9; Tarefa 6). */
+  aoMudarEntradas?: (entradas: readonly EntradaDoRegistro[]) => void
 }
 
 /**
@@ -137,7 +139,7 @@ function autorDaEntrada(e: EntradaDoRegistro): string {
   return e.autor.rotulo ?? TEXTO_DO_REGISTRO.dispositivoDesconhecido
 }
 
-function RegistroDoEpisodio({ leitor, episodioId, aoVivo, ultimo, canal, agendar = agendarPadrao, aoResponder, nivelDoTitulo = 2 }: PropsDoRegistro): ReactNode {
+function RegistroDoEpisodio({ leitor, episodioId, aoVivo, ultimo, canal, agendar = agendarPadrao, aoResponder, nivelDoTitulo = 2, aoMudarEntradas }: PropsDoRegistro): ReactNode {
   const [lista, setLista] = useState<Lista>(LISTA_VAZIA)
   const [falha, setFalha] = useState<'negado' | 'falhou' | null>(null)
   const [lendo, setLendo] = useState(false)
@@ -153,10 +155,14 @@ function RegistroDoEpisodio({ leitor, episodioId, aoVivo, ultimo, canal, agendar
   const alvoAgendado = useRef(0)
   const ultimaLeituraEm = useRef(-Infinity)
   const vistos = useRef<string[]>([])
-  const atuais = useRef({ leitor, agendar, aoResponder })
+  const atuais = useRef({ leitor, agendar, aoResponder, aoMudarEntradas })
   useEffect(() => {
-    atuais.current = { leitor, agendar, aoResponder }
+    atuais.current = { leitor, agendar, aoResponder, aoMudarEntradas }
   })
+  // a lista que está na tela vai a quem conta as ações (só contagem; D9, Tarefa 6)
+  useEffect(() => {
+    atuais.current.aoMudarEntradas?.(lista.entradas)
+  }, [lista.entradas])
 
   /** Lê a primeira página agora; com uma leitura em voo, só marca a seguinte (uma por vez; a mais nova vence). */
   const lerTopo = useCallback(() => {

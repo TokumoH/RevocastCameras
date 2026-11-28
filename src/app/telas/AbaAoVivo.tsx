@@ -5,6 +5,8 @@ import type { Dispositivo, TipoDeDispositivo } from '../../domains/acesso/dispos
 import type { Papel } from '../../domains/acesso/papeis'
 import type { UsuarioDaSessao } from '../../domains/acesso/sessao'
 import type { MensagemDoEstudio, PresencaNoEstudio, SituacaoDoObs } from '../../domains/aovivo/mensagens'
+import { fraseDaVersao, itemDaBateria, itemDasCenas, itemDaVersao, itemDoProjeto, resumoDoChecklist, resumoDoEnsaio, TIQUE_DO_CHECKLIST_MS, type DadosDoEnsaio, type Versao } from '../../domains/aovivo/checklist'
+import type { EntradaDoRegistro } from '../../domains/aovivo/registro'
 import type { EstadoDosGestos, SituacaoDosGestos } from '../../domains/captura/gestos'
 import type { EstadoDoVideo, SituacaoDoVideo } from '../../domains/captura/sinais'
 import { ErroDoAoVivo } from '../../domains/aovivo/portas'
@@ -23,6 +25,7 @@ import { useAoVivo } from '../useAoVivo'
 import type { AoVivo } from '../useAoVivo'
 import { FRASE_SEM_CONEXAO_DIRETA, TEXTO_SEM_TRAVA } from './textosDoVideo'
 import { RegistroDeAcoes } from './RegistroDeAcoes'
+import { VERSAO_DO_APP } from '../versao'
 
 /** Enquanto um código vale, a lista de dispositivos é consultada de 3 em 3 s para ver o pareamento (D5). */
 export const INTERVALO_DA_CONSULTA_MS = 3000
@@ -518,7 +521,19 @@ export function AbaAoVivo({
    * OBS, só do palco, e a do vídeo, só da câmera e do `obs_camera`; já validadas pelo adaptador, `lerPresenca`).
    */
   const [presentes, setPresentes] = useState<{ alca: CanalDoEstudio | null; chaves: ReadonlyMap<string, PresencaDeDispositivo> }>({ alca: null, chaves: new Map() })
-  const av = useAoVivo({ repo, preparacao, canais, usuario, papel, reavaliar, aoVoltarAVer, estudio: { estudio, estado: estadoDoEstudio }, aoPerderCanal })
+  // a sonda do projeto só aqui (PLA-007, D15): o `/controle` não consulta de tempos em tempos
+  const av = useAoVivo({ repo, preparacao, canais, usuario, papel, reavaliar, aoVoltarAVer, estudio: { estudio, estado: estadoDoEstudio }, aoPerderCanal, sondarProjeto: true })
+  /**
+   * Só a versão de cada presença de aparelho, inclusive a que o leitor estrito recusou (PLA-007, D7; revisão 2, R1-I2): a
+   * alça `aoVersoes` do `estudio` (a presença de membro e a versão ilegível já ficam de fora no adaptador).
+   */
+  const [versoes, setVersoes] = useState<{ alca: CanalDoEstudio | null; lista: readonly { usuario: string; versao: Versao }[] }>({ alca: null, lista: [] })
+  /** O relógio do checklist (D8): o tique de `TIQUE_DO_CHECKLIST_MS` reavalia o item do projeto. */
+  const [relogio, setRelogio] = useState(() => Date.now())
+  /** As marcações dos itens fixos (D8): só na memória da aba, por episódio (trocar de episódio ou sair da aba zera). */
+  const [marcacoes, setMarcacoes] = useState<{ chave: string | null; marcados: ReadonlySet<number> }>({ chave: null, marcados: new Set() })
+  /** As ações do registro carregadas na tela, do episódio de `chave` (só a contagem vai ao resumo do ensaio, D9). */
+  const [acoesNaTela, setAcoesNaTela] = useState<{ chave: string | null; entradas: readonly EntradaDoRegistro[] }>({ chave: null, entradas: [] })
   /** Uma ação no episódio em curso (do clique até a nova consulta terminar): os comandos ficam desabilitados (rodada 1, I1). */
   const [episodioOcupado, setEpisodioOcupado] = useState(false)
   /** Onde reconhecer, pedido e ainda sem resposta (câmera → local): o seletor mostra o pedido e fica desabilitado. */
@@ -580,6 +595,18 @@ export function AbaAoVivo({
       setPresentes({ alca: estudio, chaves })
     })
   }, [estudio])
+
+  // PLA-007, D7: as versões das presenças de aparelho (também as recusadas pelo leitor estrito)
+  useEffect(() => {
+    if (estudio === null) return
+    return estudio.aoVersoes((lista) => setVersoes({ alca: estudio, lista }))
+  }, [estudio])
+
+  // PLA-007, D8: o tique do checklist (o item do projeto envelhece sem nenhum evento)
+  useEffect(() => {
+    const tique = setInterval(() => setRelogio(Date.now()), TIQUE_DO_CHECKLIST_MS)
+    return () => clearInterval(tique)
+  }, [])
 
   // `dispositivo_mudou` de outro painel (revogação, troca de aparelho): a lista é lida de novo. O que esta aba
   // envia não volta a ela (o eco local não chega à alça que enviou).
@@ -779,6 +806,47 @@ export function AbaAoVivo({
       ? []
       : [itemDosGestos(av.gestosLigados, noComputador ? 'obs_camera' : 'camera', gestosDe(noComputador ? (vinculo.tipo === 'reaproveitar' ? vinculo.obs : null) : cameraDaAba))]
 
+  // --- checklist completo (PLA-007, D7, D8, D9; Tarefa 6) ---
+  const episodioDaAba = av.episodio?.id ?? null
+  // trocar de episódio zera as marcações (ajuste de estado durante o render, como a aba escolhida do painel)
+  if (marcacoes.chave !== episodioDaAba) setMarcacoes({ chave: episodioDaAba, marcados: new Set() })
+  const marcados = marcacoes.chave === episodioDaAba ? marcacoes.marcados : new Set<number>()
+  const versoesAtuais = versoes.alca !== null && versoes.alca === estudio ? versoes.lista : []
+  /** A versão de cada sessão de aparelho na presença (chave = `auth.uid()`); várias entradas da mesma sessão: vale a diferente. */
+  const versaoDaSessao = new Map<string, Versao>()
+  for (const v of versoesAtuais) if (!versaoDaSessao.has(v.usuario) || v.versao !== VERSAO_DO_APP) versaoDaSessao.set(v.usuario, v.versao)
+  /** O aparelho com versão diferente da do painel (`null` = a presença dele não diz a versão). */
+  const versaoIgual = (d: Dispositivo): boolean | null => {
+    const v = d.usuarioAnonimoId === null ? undefined : versaoDaSessao.get(d.usuarioAnonimoId)
+    return v === undefined ? null : v === VERSAO_DO_APP
+  }
+  const videoDaCamera = videoDe(cameraDaAba)
+  // o item da bateria: a câmera fora → `undefined`; presente sem a situação do vídeo → desconhecida (nunca "não informa")
+  const bateriaDaCamera = videoDaCamera === undefined ? undefined : videoDaCamera === null ? Number.NaN : videoDaCamera.bateria
+  const itensNovos: ItemDoChecklist[] = [
+    itemDoProjeto(av.ultimaRespostaEm, Math.max(relogio, av.ultimaRespostaEm ?? relogio)),
+    itemDasCenas(situacaoDoPalco === undefined ? undefined : situacaoDoPalco === null ? null : situacaoDoPalco.cenasAusentes),
+    // conta pelas versões de `aoVersoes` (sem membro nem versão nula; revisões da T3 e da T4), uma por sessão (revisão da T6, N3)
+    itemDaVersao(VERSAO_DO_APP, [...versaoDaSessao.values()]),
+    itemDaBateria(bateriaDaCamera),
+  ]
+  const automaticos = [...itensDoChecklist(situacaoDoPalco, itensDoVideoNaAba), ...itensDosGestosNaAba, ...itensNovos]
+  const resumo = resumoDoChecklist(automaticos, marcados.size, TEXTO_DO_CHECKLIST.itensFixos.length)
+  const acoes = acoesNaTela.chave !== null && acoesNaTela.chave === episodioDaAba ? acoesNaTela.entradas : []
+  const aoMudarEntradas = useCallback((entradas: readonly EntradaDoRegistro[]) => setAcoesNaTela({ chave: episodioDaAba, entradas }), [episodioDaAba])
+  /** O texto do "Copiar resumo do ensaio" (D9), montado na hora do clique: só tipos e situações, nunca rótulo, nome, id ou título. */
+  const textoDoResumo = (): string => {
+    const dispositivos: DadosDoEnsaio['dispositivos'][number][] = []
+    for (const tipo of ORDEM_DOS_TIPOS) {
+      const d = tipo === 'obs_camera' ? (vinculo.tipo === 'reaproveitar' ? vinculo.obs : null) : existente(lista, tipo)
+      if (d === null) continue
+      const conectado = d.revogadoEm === null && conectados.has(d.id)
+      dispositivos.push({ tipo, conectado, versaoIgual: versaoIgual(d), video: tipo === 'obs_palco' ? null : (videoDe(d) ?? null), gestos: tipo === 'obs_palco' ? null : (gestosDe(d) ?? null) })
+    }
+    const fixos = TEXTO_DO_CHECKLIST.itensFixos.map((texto, i): ItemDoChecklist => ({ texto, situacao: marcados.has(i) ? 'pronto' : 'pendente' }))
+    return resumoDoEnsaio({ quando: new Date(), versao: VERSAO_DO_APP, modo: av.episodio?.modo ?? null, itens: [...automaticos, ...fixos], dispositivos, acoes })
+  }
+
   return (
     <div className="ao-vivo">
       <div className="dispositivos">
@@ -835,6 +903,7 @@ export function AbaAoVivo({
                             {gestos != null && d.tipo !== 'obs_palco' && (
                               <span className="situacao-dos-gestos">{linhaDosGestos(d.tipo, gestos)}</span>
                             )}
+                            {d.revogadoEm === null && versaoIgual(d) === false && <span className="dispositivos__versao">{TEXTO_DO_CHECKLIST_COMPLETO.versaoDaLinha}</span>}
                           </td>
                           <td>
                             {d.tipo === 'camera' && d.revogadoEm === null && (
@@ -936,11 +1005,38 @@ export function AbaAoVivo({
         reavaliar={reavaliar}
         ocupado={episodioOcupado}
         definirOcupado={setEpisodioOcupado}
+        pendencias={resumo.situacao === 'pronto' ? 0 : resumo.pendentes}
       />
-      <ChecklistDoAoVivo itens={[...itensDoChecklist(situacaoDoPalco, itensDoVideoNaAba), ...itensDosGestosNaAba]} />
+      <ChecklistDoAoVivo
+        itens={automaticos}
+        marcados={marcados}
+        aoMarcar={(i, marcado) =>
+          setMarcacoes((m) => {
+            const novos = new Set(m.chave === episodioDaAba ? m.marcados : [])
+            if (marcado) novos.add(i)
+            else novos.delete(i)
+            return { chave: episodioDaAba, marcados: novos }
+          })
+        }
+        resumo={resumo}
+        conferirProjeto={av.conferirProjeto}
+        textoDoResumo={textoDoResumo}
+        copiar={copiar}
+      />
       {av.episodio !== null && <SecaoDosComandos av={av} bloqueado={episodioOcupado} />}
       {/* o registro do episódio ativo, relido pelos eventos do estado no ar (PLA-007, D6; Tarefa 5) */}
-      {av.episodio !== null && <RegistroDeAcoes leitor={registro} episodioId={av.episodio.id} aoVivo ultimo={av.estadoNoAr?.ultimo ?? null} canal={av.canal} />}
+      {av.episodio !== null && (
+        <RegistroDeAcoes
+          leitor={registro}
+          episodioId={av.episodio.id}
+          aoVivo
+          ultimo={av.estadoNoAr?.ultimo ?? null}
+          canal={av.canal}
+          // a leitura do registro com sucesso também renova o frescor do projeto (D15), e a contagem vai ao resumo (D9)
+          aoResponder={av.marcarResposta}
+          aoMudarEntradas={aoMudarEntradas}
+        />
+      )}
     </div>
   )
 }
@@ -989,6 +1085,7 @@ function SecaoDoEpisodio({
   reavaliar,
   ocupado,
   definirOcupado: setOcupado,
+  pendencias,
 }: {
   preparacao: ServicosDePreparacao
   repo: RepositorioDoAoVivo
@@ -998,6 +1095,8 @@ function SecaoDoEpisodio({
   /** Ação em curso; o estado é da aba, que desabilita os comandos enquanto ele vale (rodada 1, I1). */
   ocupado: boolean
   definirOcupado: (ocupado: boolean) => void
+  /** Pendências do checklist (PLA-007, D8): com alguma, o início pede "Iniciar mesmo assim" (avisa, não bloqueia). */
+  pendencias: number
 }): ReactNode {
   const [carga, setCarga] = useState<CargaDosEpisodios>({ tipo: 'carregando' })
   const [escolhido, setEscolhido] = useState<string | null>(null)
@@ -1088,10 +1187,11 @@ function SecaoDoEpisodio({
   const idDoTitulo = `${prefixo}-titulo`
   const idDoSeletor = `${prefixo}-seletor`
 
-  function confirmacao(texto: string, rotulo: string): ReactNode {
+  function confirmacao(texto: string, rotulo: string, aviso?: string): ReactNode {
     return (
       <div className="episodio-ao-vivo__confirmacao">
         <p>{texto}</p>
+        {aviso !== undefined && <p className="episodio-ao-vivo__pendencias">{aviso}</p>}
         <div className="episodio-ao-vivo__acoes">
           <button type="button" className="botao botao--pequeno" disabled={ocupado} onClick={() => confirmando !== null && void executar({ acao: confirmando.acao, id: confirmando.id })}>
             {rotulo}
@@ -1179,7 +1279,12 @@ function SecaoDoEpisodio({
                   </select>
                 </div>
                 {confirmando?.acao === 'iniciar' ? (
-                  confirmacao(`Iniciar o ao vivo de “${confirmando.titulo}”?`, TEXTO_DO_EPISODIO.confirmarInicio)
+                  pendencias > 0 ? (
+                    // PLA-007, D8: com pendência, a confirmação avisa e não bloqueia (um item desconhecido não impede o programa)
+                    confirmacao(`Iniciar o ao vivo de “${confirmando.titulo}”?`, TEXTO_DO_CHECKLIST_COMPLETO.iniciarMesmoAssim, TEXTO_DO_CHECKLIST_COMPLETO.comPendencias(pendencias))
+                  ) : (
+                    confirmacao(`Iniciar o ao vivo de “${confirmando.titulo}”?`, TEXTO_DO_EPISODIO.confirmarInicio)
+                  )
                 ) : (
                   <div className="episodio-ao-vivo__acoes">
                     <button
@@ -1203,17 +1308,72 @@ function SecaoDoEpisodio({
   )
 }
 
-/** Checklist (D13; DES-001 §10.4): a lista fixa e a conferência automática, com o sinal e o nome da situação para o leitor de tela. */
-function ChecklistDoAoVivo({ itens }: { itens: readonly ItemDoChecklist[] }): ReactNode {
+/**
+ * Checklist (D13; DES-001 §10.4; desde a E6, PLA-007 D7–D9 e D15): o resumo no topo ("Tudo pronto" só com todo automático
+ * pronto e todo fixo marcado), os itens fixos como marcações (`checkbox` com o texto no `label`, alvo de 44 px; só na
+ * memória da aba), a conferência automática com o sinal e o nome da situação para o leitor de tela, "Conferir agora" (a
+ * sonda do projeto, D15), a versão do painel e "Copiar resumo do ensaio" (texto puro; sem a área de transferência, o texto
+ * num `textarea` só de leitura e a frase fixa).
+ */
+function ChecklistDoAoVivo({
+  itens,
+  marcados,
+  aoMarcar,
+  resumo,
+  conferirProjeto,
+  textoDoResumo,
+  copiar,
+}: {
+  itens: readonly ItemDoChecklist[]
+  marcados: ReadonlySet<number>
+  aoMarcar: (indice: number, marcado: boolean) => void
+  resumo: { situacao: 'pronto' | 'pendente'; pendentes: number }
+  conferirProjeto: () => void
+  textoDoResumo: () => string
+  copiar: ((texto: string) => Promise<void>) | null
+}): ReactNode {
   const prefixo = useId()
   const sinal = { pronto: '✓', pendente: '!' } as const
+  const T = TEXTO_DO_CHECKLIST_COMPLETO
+  const [copia, setCopia] = useState<{ estado: 'copiado' } | { estado: 'manual'; texto: string } | null>(null)
+  const montado = useRef(true)
+  useEffect(() => {
+    montado.current = true
+    return () => {
+      montado.current = false
+    }
+  }, [])
+
+  async function copiarResumo(): Promise<void> {
+    const texto = textoDoResumo()
+    if (copiar === null) {
+      setCopia({ estado: 'manual', texto })
+      return
+    }
+    try {
+      await copiar(texto)
+      if (montado.current) setCopia({ estado: 'copiado' })
+    } catch {
+      // negado ou indisponível (F8): a frase fixa e o texto para copiar à mão; nunca a mensagem do navegador
+      if (montado.current) setCopia({ estado: 'manual', texto })
+    }
+  }
+
   return (
     <section className="checklist" aria-labelledby={`${prefixo}-titulo`}>
       <h2 id={`${prefixo}-titulo`}>{TEXTO_DO_CHECKLIST.titulo}</h2>
+      <p className={`checklist__resumo checklist__resumo--${resumo.situacao}`} role="status">
+        {resumo.situacao === 'pronto' ? T.tudoPronto : T.pendencias(resumo.pendentes)}
+      </p>
       <h3 id={`${prefixo}-fixo`}>{TEXTO_DO_CHECKLIST.fixo}</h3>
       <ol className="checklist__fixo" aria-labelledby={`${prefixo}-fixo`}>
-        {TEXTO_DO_CHECKLIST.itensFixos.map((t) => (
-          <li key={t}>{t}</li>
+        {TEXTO_DO_CHECKLIST.itensFixos.map((t, i) => (
+          <li key={t}>
+            <label className="checklist__marcacao">
+              <input type="checkbox" checked={marcados.has(i)} onChange={(e) => aoMarcar(i, e.currentTarget.checked)} />
+              <span>{t}</span>
+            </label>
+          </li>
         ))}
       </ol>
       <h3 id={`${prefixo}-auto`}>{TEXTO_DO_CHECKLIST.automatico}</h3>
@@ -1228,6 +1388,23 @@ function ChecklistDoAoVivo({ itens }: { itens: readonly ItemDoChecklist[] }): Re
           </li>
         ))}
       </ul>
+      <div className="checklist__acoes">
+        <button type="button" className="botao botao--pequeno botao--contorno botao--checklist" onClick={conferirProjeto}>
+          {T.conferirAgora}
+        </button>
+        <button type="button" className="botao botao--pequeno botao--contorno botao--checklist" onClick={() => void copiarResumo()}>
+          {T.copiarResumo}
+        </button>
+      </div>
+      <p className="checklist__versao">{fraseDaVersao(VERSAO_DO_APP)}</p>
+      {copia !== null && (
+        <div className="resumo-do-ensaio">
+          <p role="status">{copia.estado === 'copiado' ? T.resumoCopiado : T.copieOTexto}</p>
+          {copia.estado === 'manual' && (
+            <textarea className="resumo-do-ensaio__texto" readOnly value={copia.texto} aria-label={T.rotuloDoResumo} rows={12} spellCheck={false} onFocus={(e) => e.currentTarget.select()} />
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -1264,3 +1441,18 @@ function SecaoDosComandos({ av, bloqueado }: { av: AoVivo; bloqueado: boolean })
     </section>
   )
 }
+
+/** Frases fixas do checklist completo, da versão e do resumo do ensaio (PLA-007, D7–D9, D15; Tarefa 6). Nenhuma vem de fora. */
+export const TEXTO_DO_CHECKLIST_COMPLETO = Object.freeze({
+  tudoPronto: 'Tudo pronto',
+  pendencias: (n: number): string => (n === 1 ? '1 pendência' : `${n} pendências`),
+  comPendencias: (n: number): string => `Há ${n === 1 ? '1 pendência' : `${n} pendências`} no checklist. Iniciar mesmo assim?`,
+  iniciarMesmoAssim: 'Iniciar mesmo assim',
+  conferirAgora: 'Conferir agora',
+  copiarResumo: 'Copiar resumo do ensaio',
+  resumoCopiado: 'Resumo do ensaio copiado.',
+  copieOTexto: 'Copie o texto abaixo.',
+  rotuloDoResumo: 'Resumo do ensaio',
+  /** Na linha do aparelho com versão diferente da do painel (D7). */
+  versaoDaLinha: 'versão diferente do painel: recarregue esta página',
+})

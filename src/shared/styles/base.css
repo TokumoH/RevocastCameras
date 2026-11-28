@@ -602,3 +602,22 @@ html.obs-camera { color-scheme: light; }
 .registro-do-episodio__nome { font-weight: 800; overflow-wrap: anywhere; }
 /* os botões do registro com alvo de toque de 44 px (revisão da T5, N1); só eles, o resto do `.botao--pequeno` não muda */
 .botao--registro { min-height: 44px; }
+
+/* E6, Tarefa 6 (PLA-007, D7–D9): o checklist completo. Marcações com o `label` inteiro como alvo de 44 px (a caixa de 24 px
+   e o texto que quebra a 320 px); o resumo do topo em destaque com os tokens (pronto em `--cyan-soft`, pendente em
+   `--pink-soft`, que trocam juntos no modo escuro); "Conferir agora" e "Copiar resumo do ensaio" com 44 px; o texto do
+   resumo num `textarea` só de leitura que nunca passa da largura; a versão diferente na linha do aparelho quebra na célula. */
+.checklist__marcacao { display: flex; gap: 10px; align-items: center; min-height: 44px; min-width: 0; cursor: pointer; }
+.checklist__marcacao input { flex: 0 0 auto; width: 24px; height: 24px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.checklist__marcacao span { min-width: 0; overflow-wrap: anywhere; }
+.checklist__resumo { justify-self: start; max-width: 100%; margin: 0; padding: 4px 12px; font-weight: 800; color: var(--ink); border: var(--border); border-radius: 999px; overflow-wrap: anywhere; }
+.checklist__resumo--pronto { background: var(--cyan-soft); }
+.checklist__resumo--pendente { background: var(--pink-soft); }
+.checklist__acoes { display: flex; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+.botao--checklist { min-height: 44px; }
+.checklist__versao { margin: 0; font-size: 15px; color: var(--gray); overflow-wrap: anywhere; }
+.resumo-do-ensaio { display: grid; gap: 6px; min-width: 0; }
+.resumo-do-ensaio p { margin: 0; }
+.resumo-do-ensaio__texto { box-sizing: border-box; width: 100%; max-width: 100%; min-height: 12em; padding: 8px; font: 15px/1.4 ui-monospace, monospace; color: var(--ink); background: var(--card); border: var(--border); border-radius: 12px; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dispositivos__versao { display: block; min-width: 12ch; max-width: 28ch; margin-top: 4px; font-size: 15px; font-weight: 700; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.episodio-ao-vivo__pendencias { margin: 0; font-weight: 800; overflow-wrap: anywhere; }

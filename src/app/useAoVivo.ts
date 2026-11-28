@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Papel } from '../domains/acesso/papeis'
 import type { UsuarioDaSessao } from '../domains/acesso/sessao'
 import type { ListasDoAoVivo } from '../domains/aovivo/comandos'
+import { CONSULTA_DO_PROJETO_MS, type Versao } from '../domains/aovivo/checklist'
 import { Revogados } from '../domains/aovivo/mensagens'
 import type { Comando, EstadoNoAr, PedidoDeComando } from '../domains/aovivo/mensagens'
 import { ErroDoAoVivo } from '../domains/aovivo/portas'
@@ -63,6 +64,22 @@ export interface AoVivo {
    * `negado` ou sessão vencida → `reavaliar()` (como as leituras do ao vivo).
    */
   mudarGestos(ligado: boolean): Promise<void>
+  /**
+   * Instante (`Date.now()`) da última resposta com sucesso de uma consulta da aba (PLA-007, D8, D15): a `consultar()`, a
+   * sonda do projeto e a leitura do registro (`marcarResposta`). `null` antes da primeira. Fonte do item "Projeto do
+   * Supabase acordado".
+   */
+  ultimaRespostaEm: number | null
+  /** Renova o frescor sem consultar: só para uma leitura que **respondeu** (o `aoResponder` do `RegistroDeAcoes`; D15). */
+  marcarResposta(): void
+  /** "Conferir agora" (D15; revisão 3, R2-N1): a mesma sonda, na hora; com uma sonda pendente, reaproveita a pendente. */
+  conferirProjeto(): void
+  /**
+   * A `versao` do último estado do palco **deste** episódio que chegou pelo `:estado` (PLA-007, D7; revisão 3, R2-N2), lida
+   * pela alça `aoVersaoDoEstado` (inclusive a de um estado que o leitor estrito recusou); `null` sem nenhum e zerada na
+   * troca de episódio, como o `estadoNoAr`.
+   */
+  versaoDoPalco: Versao | null
 }
 
 /** Sem episódio: listas vazias (nunca alteradas; cada carga troca o objeto inteiro). */
@@ -134,6 +151,11 @@ export function useAoVivo(d: {
    * usa uma janela própria.
    */
   aoPerderCanal?: () => void
+  /**
+   * Liga a sonda do projeto (PLA-007, D15): `episodio_ativo()` a cada `CONSULTA_DO_PROJETO_MS`, só com a página visível.
+   * **Só a aba Ao vivo passa** `true`; o `/controle` não consulta de tempos em tempos (DES-001 §3).
+   */
+  sondarProjeto?: boolean
 }): AoVivo {
   const { repo, preparacao, canais, papel, aoVoltarAVer } = d
   const usuarioId = d.usuario.id
@@ -146,6 +168,8 @@ export function useAoVivo(d: {
   const [estadoNoAr, setEstadoNoAr] = useState<EstadoNoAr | null>(null)
   const [presenca, setPresenca] = useState<{ alca: CanalDoEstudio | null; palco: boolean }>({ alca: null, palco: false })
   const [pedidos, setPedidos] = useState<ReadonlyMap<string, PedidoDeComando>>(() => new Map())
+  const [ultimaRespostaEm, setUltimaRespostaEm] = useState<number | null>(null)
+  const [versaoDoPalco, setVersaoDoPalco] = useState<Versao | null>(null)
 
   const semRespostaSeguidas = useRef(0)
   // Remetentes revogados avisados em `estudio`: o `estado` deles é descartado por 15 min (D5, VER-046 N3).
@@ -170,6 +194,7 @@ export function useAoVivo(d: {
     const atual = () => vivo.current && minha === consulta.current
     try {
       const ativo = await repo.episodioAtivo()
+      if (vivo.current) setUltimaRespostaEm(Date.now()) // o projeto respondeu (D8), mesmo que outra consulta já a substitua
       if (!atual()) return
       if (ativo === null) {
         falhasSeguidas.current = 0
@@ -255,6 +280,7 @@ export function useAoVivo(d: {
   // Trocar de episódio limpa o estado no ar (a contagem de `sem_resposta` zera pela volta a `conectado`, abaixo).
   useEffect(() => {
     setEstadoNoAr(null)
+    setVersaoDoPalco(null) // PLA-007, D7 (revisão 3, R2-N2): a versão do palco do episódio anterior não vale para o novo
   }, [episodioId])
 
   // --- :estado do episódio (VER-047): o estado no ar, que só o palco publica (RLS) ---
@@ -274,6 +300,13 @@ export function useAoVivo(d: {
       if (e.episodioId === episodioId) setEstadoNoAr(e)
     })
   }, [topicoDoEstado, episodioId, revogados])
+
+  // PLA-007, D7: só a versão de cada estado deste tópico, inclusive a de um estado recusado pelo leitor estrito (o adaptador
+  // já leu pelo leitor tolerante); nada mais passa por aqui (nem estado no ar, nem comando)
+  useEffect(() => {
+    if (topicoDoEstado === null || episodioId === null) return
+    return topicoDoEstado.aoVersaoDoEstado((v) => setVersaoDoPalco(v))
+  }, [topicoDoEstado, episodioId])
 
   // --- envio ---
   const canal = episodioId === null ? estadoDoEstudio : pior(pior(estadoDoEstudio, estadoDoControle), estadoDoTopicoDoEstado)
@@ -334,6 +367,61 @@ export function useAoVivo(d: {
     [repo],
   )
 
+  // --- sonda do projeto (PLA-007, D8, D15; revisão 1, I5; revisão 2, R1-I1) ---
+  // Lê só `episodio_ativo()`, uma por vez; com sucesso, só renova `ultimaRespostaEm`: nada de `setCarga`, de cancelar ou
+  // disparar a `consultar()`, de `reavaliar()` nem de recuo; com falha, nada (o item fica pendente pelo frescor).
+  const marcarResposta = useCallback(() => {
+    if (vivo.current) setUltimaRespostaEm(Date.now())
+  }, [])
+  const sondaPendente = useRef<Promise<void> | null>(null)
+  const sondar = useCallback((): Promise<void> => {
+    if (sondaPendente.current !== null) return sondaPendente.current
+    let resposta: Promise<unknown>
+    try {
+      resposta = Promise.resolve(repo.episodioAtivo())
+    } catch (erro) {
+      resposta = Promise.reject(erro)
+    }
+    const sonda = resposta.then(marcarResposta, () => {}).finally(() => {
+      if (sondaPendente.current === sonda) sondaPendente.current = null
+    })
+    sondaPendente.current = sonda
+    return sonda
+  }, [repo, marcarResposta])
+  const conferirProjeto = useCallback(() => void sondar(), [sondar])
+
+  const sondarProjeto = d.sondarProjeto === true
+  useEffect(() => {
+    if (!sondarProjeto) return
+    let ligada = true
+    let agendada: ReturnType<typeof setTimeout> | null = null
+    const visivel = () => document.visibilityState === 'visible'
+    const parar = () => {
+      if (agendada !== null) clearTimeout(agendada)
+      agendada = null
+    }
+    // a próxima sonda só depois da resposta da anterior (uma por vez) e só com a página visível
+    const agendar = () => {
+      parar()
+      if (!ligada || !visivel()) return
+      agendada = setTimeout(() => {
+        agendada = null
+        if (ligada && visivel()) void sondar().then(agendar)
+      }, CONSULTA_DO_PROJETO_MS)
+    }
+    const aoMudarVisibilidade = () => {
+      if (!visivel()) parar()
+      else if (agendada === null && sondaPendente.current === null) agendar()
+    }
+    document.addEventListener('visibilitychange', aoMudarVisibilidade)
+    agendar()
+    return () => {
+      ligada = false
+      parar()
+      document.removeEventListener('visibilitychange', aoMudarVisibilidade)
+    }
+  }, [sondarProjeto, sondar])
+
   const estadoDoEpisodio = estadoNoAr !== null && estadoNoAr.episodioId === episodioId ? estadoNoAr : null
   const ultimoId = estadoDoEpisodio?.ultimo?.comandoId
   return {
@@ -352,5 +440,9 @@ export function useAoVivo(d: {
     gestosLigados: estadoDoEpisodio?.gestosLigados ?? null,
     mudandoGestos: mudandoGestos > 0,
     mudarGestos,
+    ultimaRespostaEm,
+    marcarResposta,
+    conferirProjeto,
+    versaoDoPalco,
   }
 }
