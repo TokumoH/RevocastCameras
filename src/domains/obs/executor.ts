@@ -148,6 +148,7 @@ export function criarExecutorObs(d: DependenciasDoExecutor): ExecutorObs {
       versaoObs: wsConectado() ? lido.versaoObs : null,
       replayBuffer: navegador ? lido.replayBuffer : null,
       gravando: navegador ? lido.gravando : null,
+      cenasAusentes: null, // valor neutro até a Tarefa 4 da E6, que compara as cenas com o OBS (PLA-007, D8)
     }
   }
 

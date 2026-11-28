@@ -436,7 +436,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     expect(screen.queryByText(TEXTO_DA_CAMERA.aguardando_toque)).toBeNull()
     // a presença leva a causa (a aba da Tarefa 6 a mostra), não `aguardando_toque`
     expect(m.d.canal.presencas('estudio')).toEqual([
-      { tipo: 'camera', dispositivoId: DISPOSITIVO, obs: null, video: { estado: 'sem_video_direto', telaLigada: null, bateria: null } },
+      { tipo: 'camera', dispositivoId: DISPOSITIVO, versao: 'local', obs: null, video: { estado: 'sem_video_direto', telaLigada: null, bateria: null } },
     ])
     await tocar(m)
     await esperar(60_000)
@@ -606,6 +606,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     const presenca = (estado: EstadoDoVideo, telaLigada: 'travada' | 'sem_trava' | null) => ({
       tipo: 'camera',
       dispositivoId: DISPOSITIVO,
+      versao: 'local',
       obs: null,
       video: { estado, telaLigada, bateria: null },
     })
@@ -1010,7 +1011,7 @@ describe('/camera no ar: gestos (PLA-006, D5, D8, D10–D12; Tarefa 8)', () => {
     await conectar(m)
     await esperar(PRESENCA_MINIMA_MS * 2)
     const p = m.d.canal.presencas('estudio').at(-1) as Record<string, unknown>
-    expect(Object.keys(p).sort()).toEqual(['dispositivoId', 'gestos', 'obs', 'tipo', 'video'])
+    expect(Object.keys(p).sort()).toEqual(['dispositivoId', 'gestos', 'obs', 'tipo', 'versao', 'video'])
     const g = p.gestos as Record<string, unknown>
     expect(Object.keys(g).sort()).toEqual(['estado', 'msPorQuadro', 'quadrosPorSegundo'])
     expect(g.estado).toBe('reconhecendo')

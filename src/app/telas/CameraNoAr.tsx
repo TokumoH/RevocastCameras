@@ -366,7 +366,7 @@ export function CameraNoAr({
       tipo: 'camera',
       dispositivo,
       servicos,
-      presenca: () => ({ tipo: 'camera', dispositivoId: dispositivo.id, obs: null, video: { ...situacao }, ...gestosNaPresenca(situacaoDosGestos) }),
+      presenca: () => ({ tipo: 'camera', dispositivoId: dispositivo.id, versao: 'local', obs: null, video: { ...situacao }, ...gestosNaPresenca(situacaoDosGestos) }),
       marcarRevogado: () => {
         encerrarTudo()
         marcarRevogado()

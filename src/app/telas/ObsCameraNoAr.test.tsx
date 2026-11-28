@@ -576,7 +576,7 @@ describe('/obs/camera: só o vídeo na Fonte do OBS (PLA-005, D5, D8, D10)', () 
   test('presenca-obs-camera', async () => {
     const m = montar()
     await esperar()
-    const presenca = (estado: EstadoDoVideo) => ({ tipo: 'obs_camera', dispositivoId: DISPOSITIVO, obs: null, video: { estado, telaLigada: null, bateria: null } })
+    const presenca = (estado: EstadoDoVideo) => ({ tipo: 'obs_camera', dispositivoId: DISPOSITIVO, versao: 'local', obs: null, video: { estado, telaLigada: null, bateria: null } })
     expect(m.d.canal.presencas('estudio')).toEqual([presenca('aguardando_episodio')])
     await esperar(PRESENCA_MINIMA_MS)
     expect(m.d.canal.presencas('estudio')).toEqual([presenca('aguardando_episodio'), presenca('aguardando_par')])

@@ -36,6 +36,7 @@ const OBS: SituacaoDoObs = {
   versaoObs: '31.0.1',
   replayBuffer: true,
   gravando: false,
+  cenasAusentes: 0,
 }
 
 const ESTADO: EstadoNoAr = {
@@ -47,6 +48,7 @@ const ESTADO: EstadoNoAr = {
   ultimo: { comandoId: OUTRO, acao: 'som', resultado: 'recusado', motivo: 'som_inexistente', origem: 'toque', gesto: null },
   obs: OBS,
   gestosLigados: false,
+  versao: 'a1b2c3d',
 }
 
 describe('constantes das mensagens', () => {
@@ -156,8 +158,9 @@ describe('mensagens-validadas', () => {
         avisoId: null,
         avisoAte: null,
         ultimo: null,
-        obs: { navegador: false, versaoDoPlugin: null, nivel: null, websocket: 'desligado', versaoObs: null, replayBuffer: null, gravando: null },
+        obs: { navegador: false, versaoDoPlugin: null, nivel: null, websocket: 'desligado', versaoObs: null, replayBuffer: null, gravando: null, cenasAusentes: null },
         gestosLigados: true,
+        versao: 'local',
       }
       expect(lerEstadoNoAr(minimo)).toEqual(minimo)
       const ok = { ...ESTADO, ultimo: { comandoId: ID, acao: 'clipe', resultado: 'ok', motivo: null, origem: 'toque', gesto: null } }
@@ -219,9 +222,9 @@ describe('mensagens-validadas', () => {
   describe('lerPresenca', () => {
     test('aceita membro e dispositivo (com o presence_ref do realtime-js) e devolve objeto novo', () => {
       expect(lerPresenca({ tipo: 'membro', papel: 'apresentadora', presence_ref: 'abc' })).toEqual({ tipo: 'membro', papel: 'apresentadora' })
-      expect(lerPresenca({ tipo: 'obs_palco', dispositivoId: ID, obs: OBS })).toEqual({ tipo: 'obs_palco', dispositivoId: ID, obs: OBS })
-      expect(lerPresenca({ tipo: 'camera', dispositivoId: ID, obs: null, presence_ref: 'x' })).toEqual({ tipo: 'camera', dispositivoId: ID, obs: null })
-      expect(lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, obs: null })).toEqual({ tipo: 'obs_camera', dispositivoId: ID, obs: null })
+      expect(lerPresenca({ tipo: 'obs_palco', dispositivoId: ID, versao: 'a1b2c3d', obs: OBS })).toEqual({ tipo: 'obs_palco', dispositivoId: ID, versao: 'a1b2c3d', obs: OBS })
+      expect(lerPresenca({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, presence_ref: 'x' })).toEqual({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null })
+      expect(lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null })).toEqual({ tipo: 'obs_camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null })
     })
 
     test.each<[string, unknown]>([
@@ -229,10 +232,10 @@ describe('mensagens-validadas', () => {
       ['tipo desconhecido', { tipo: 'painel', papel: 'admin' }],
       ['papel desconhecido', { tipo: 'membro', papel: 'dono' }],
       ['membro com e-mail', { tipo: 'membro', papel: 'admin', email: 'ana@revocast.test' }],
-      ['dispositivo sem dispositivoId', { tipo: 'camera', obs: null }],
-      ['dispositivo com id em maiúsculas', { tipo: 'camera', dispositivoId: ID.toUpperCase(), obs: null }],
-      ['dispositivo sem obs', { tipo: 'camera', dispositivoId: ID }],
-      ['dispositivo com obs inválido', { tipo: 'obs_palco', dispositivoId: ID, obs: { ...OBS, nivel: -1 } }],
+      ['dispositivo sem dispositivoId', { tipo: 'camera', versao: 'a1b2c3d', obs: null }],
+      ['dispositivo com id em maiúsculas', { tipo: 'camera', dispositivoId: ID.toUpperCase(), versao: 'a1b2c3d', obs: null }],
+      ['dispositivo sem obs', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d' }],
+      ['dispositivo com obs inválido', { tipo: 'obs_palco', dispositivoId: ID, versao: 'a1b2c3d', obs: { ...OBS, nivel: -1 } }],
       ['presence_ref numérico', { tipo: 'membro', papel: 'admin', presence_ref: 1 }],
       ['__proto__ como chave', comProto({ tipo: 'membro', papel: 'admin' })],
     ])('%s → null', (_nome, payload) => {
@@ -245,31 +248,31 @@ describe('mensagens-validadas', () => {
 
     test('camera com video sem_video_direto (VER-052, rodada 1, I2) → aceita', () => {
       const video = { estado: 'sem_video_direto', telaLigada: null, bateria: 0.4 }
-      expect(lerPresenca({ tipo: 'camera', dispositivoId: ID, obs: null, video })).toEqual({ tipo: 'camera', dispositivoId: ID, obs: null, video })
+      expect(lerPresenca({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video })).toEqual({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video })
     })
 
     test('camera e obs_camera com video válido → aceitos, com objeto novo; sem video → aceito, como na E3', () => {
-      const lida = lerPresenca({ tipo: 'camera', dispositivoId: ID, obs: null, video: VIDEO, presence_ref: 'r' })
-      expect(lida).toEqual({ tipo: 'camera', dispositivoId: ID, obs: null, video: VIDEO })
+      const lida = lerPresenca({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: VIDEO, presence_ref: 'r' })
+      expect(lida).toEqual({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: VIDEO })
       expect(lida !== null && 'video' in lida ? lida.video : null).not.toBe(VIDEO)
-      expect(lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, obs: null, video: { estado: 'aguardando_par', telaLigada: null, bateria: null } })).toEqual({
+      expect(lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: { estado: 'aguardando_par', telaLigada: null, bateria: null } })).toEqual({
         tipo: 'obs_camera',
-        dispositivoId: ID,
+        dispositivoId: ID, versao: 'a1b2c3d',
         obs: null,
         video: { estado: 'aguardando_par', telaLigada: null, bateria: null },
       })
-      const semVideo = lerPresenca({ tipo: 'camera', dispositivoId: ID, obs: null })
-      expect(semVideo).toEqual({ tipo: 'camera', dispositivoId: ID, obs: null })
+      const semVideo = lerPresenca({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null })
+      expect(semVideo).toEqual({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null })
       expect(Object.keys(semVideo ?? {})).not.toContain('video')
     })
 
     test.each<[string, unknown]>([
-      ['obs_palco com video', { tipo: 'obs_palco', dispositivoId: ID, obs: OBS, video: VIDEO }],
+      ['obs_palco com video', { tipo: 'obs_palco', dispositivoId: ID, versao: 'a1b2c3d', obs: OBS, video: VIDEO }],
       ['membro com video', { tipo: 'membro', papel: 'admin', video: VIDEO }],
-      ['video com bateria 1.2', { tipo: 'camera', dispositivoId: ID, obs: null, video: { ...VIDEO, bateria: 1.2 } }],
-      ['video com estado fora da lista', { tipo: 'camera', dispositivoId: ID, obs: null, video: { ...VIDEO, estado: 'gravando' } }],
-      ['video nulo', { tipo: 'camera', dispositivoId: ID, obs: null, video: null }],
-      ['video com campo extra', { tipo: 'obs_camera', dispositivoId: ID, obs: null, video: { ...VIDEO, ip: '192.0.2.1' } }],
+      ['video com bateria 1.2', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: { ...VIDEO, bateria: 1.2 } }],
+      ['video com estado fora da lista', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: { ...VIDEO, estado: 'gravando' } }],
+      ['video nulo', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: null }],
+      ['video com campo extra', { tipo: 'obs_camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: { ...VIDEO, ip: '192.0.2.1' } }],
     ])('%s → null', (_nome, payload) => {
       expect(lerPresenca(payload)).toBeNull()
     })
@@ -280,34 +283,34 @@ describe('mensagens-validadas', () => {
     const VIDEO = { estado: 'conectado', telaLigada: 'travada', bateria: 0.8 }
 
     test('camera e obs_camera com gestos válido → aceitos, com objeto novo', () => {
-      const lida = lerPresenca({ tipo: 'camera', dispositivoId: ID, obs: null, gestos: GESTOS_OK, presence_ref: 'r' })
-      expect(lida).toEqual({ tipo: 'camera', dispositivoId: ID, obs: null, gestos: GESTOS_OK })
+      const lida = lerPresenca({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, gestos: GESTOS_OK, presence_ref: 'r' })
+      expect(lida).toEqual({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, gestos: GESTOS_OK })
       expect(lida !== null && 'gestos' in lida ? lida.gestos : null).not.toBe(GESTOS_OK)
       const semNumeros = { estado: 'sem_suporte', quadrosPorSegundo: null, msPorQuadro: null }
-      expect(lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, obs: null, gestos: semNumeros })).toEqual({ tipo: 'obs_camera', dispositivoId: ID, obs: null, gestos: semNumeros })
+      expect(lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, gestos: semNumeros })).toEqual({ tipo: 'obs_camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, gestos: semNumeros })
     })
 
     test('com video e gestos juntos → aceito; sem gestos, a chave não aparece', () => {
-      expect(lerPresenca({ tipo: 'camera', dispositivoId: ID, obs: null, video: VIDEO, gestos: GESTOS_OK })).toEqual({
+      expect(lerPresenca({ tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: VIDEO, gestos: GESTOS_OK })).toEqual({
         tipo: 'camera',
-        dispositivoId: ID,
+        dispositivoId: ID, versao: 'a1b2c3d',
         obs: null,
         video: VIDEO,
         gestos: GESTOS_OK,
       })
-      const soVideo = lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, obs: null, video: VIDEO })
+      const soVideo = lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: VIDEO })
       expect(Object.keys(soVideo ?? {})).not.toContain('gestos')
     })
 
     test.each<[string, unknown]>([
-      ['obs_palco com gestos', { tipo: 'obs_palco', dispositivoId: ID, obs: OBS, gestos: GESTOS_OK }],
+      ['obs_palco com gestos', { tipo: 'obs_palco', dispositivoId: ID, versao: 'a1b2c3d', obs: OBS, gestos: GESTOS_OK }],
       ['membro com gestos', { tipo: 'membro', papel: 'equipe', gestos: GESTOS_OK }],
-      ['gestos com estado fora da lista', { tipo: 'camera', dispositivoId: ID, obs: null, gestos: { ...GESTOS_OK, estado: 'gravando' } }],
-      ['gestos com número negativo', { tipo: 'camera', dispositivoId: ID, obs: null, gestos: { ...GESTOS_OK, msPorQuadro: -1 } }],
-      ['gestos com campo extra (pontuação)', { tipo: 'obs_camera', dispositivoId: ID, obs: null, gestos: { ...GESTOS_OK, confianca: 0.9 } }],
-      ['gestos nulo', { tipo: 'camera', dispositivoId: ID, obs: null, gestos: null }],
-      ['gestos válido com video inválido', { tipo: 'camera', dispositivoId: ID, obs: null, video: { ...VIDEO, bateria: 2 }, gestos: GESTOS_OK }],
-      ['video válido com gestos inválido', { tipo: 'camera', dispositivoId: ID, obs: null, video: VIDEO, gestos: { estado: 'lento' } }],
+      ['gestos com estado fora da lista', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, gestos: { ...GESTOS_OK, estado: 'gravando' } }],
+      ['gestos com número negativo', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, gestos: { ...GESTOS_OK, msPorQuadro: -1 } }],
+      ['gestos com campo extra (pontuação)', { tipo: 'obs_camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, gestos: { ...GESTOS_OK, confianca: 0.9 } }],
+      ['gestos nulo', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, gestos: null }],
+      ['gestos válido com video inválido', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: { ...VIDEO, bateria: 2 }, gestos: GESTOS_OK }],
+      ['video válido com gestos inválido', { tipo: 'camera', dispositivoId: ID, versao: 'a1b2c3d', obs: null, video: VIDEO, gestos: { estado: 'lento' } }],
     ])('%s → null', (_nome, payload) => {
       expect(lerPresenca(payload)).toBeNull()
     })
@@ -444,5 +447,77 @@ describe('mensagens por tópico do episódio (VER-047)', () => {
     expect(lerMensagemDoEstado('estado', comRemetente(COMANDO))).toBeNull()
     expect(lerMensagemDoEstado('comando', comRemetente(ESTADO))).toBeNull()
     expect(lerMensagemDoEstado('estado', comProto(comRemetente(ESTADO)))).toBeNull()
+  })
+})
+
+describe('presenca-exige-versao (PLA-007, D7)', () => {
+  const DISPOSITIVO = { tipo: 'camera', dispositivoId: ID, obs: null }
+  test('os três dispositivos com versão (local ou 7 hexadecimais) → aceitos, com a versão no objeto novo', () => {
+    expect(lerPresenca({ ...DISPOSITIVO, versao: 'local' })).toEqual({ ...DISPOSITIVO, versao: 'local' })
+    expect(lerPresenca({ tipo: 'obs_palco', dispositivoId: ID, obs: OBS, versao: '0f0f0f0' })).toEqual({ tipo: 'obs_palco', dispositivoId: ID, obs: OBS, versao: '0f0f0f0' })
+    expect(lerPresenca({ tipo: 'obs_camera', dispositivoId: ID, obs: null, versao: 'a1b2c3d', presence_ref: 'r' })).toEqual({ tipo: 'obs_camera', dispositivoId: ID, obs: null, versao: 'a1b2c3d' })
+  })
+
+  test.each<[string, unknown]>([
+    ['dispositivo sem versao', DISPOSITIVO],
+    ['obs_palco sem versao', { tipo: 'obs_palco', dispositivoId: ID, obs: OBS }],
+    ['versao em maiúsculas', { ...DISPOSITIVO, versao: 'A1B2C3D' }],
+    ['versao com 8 caracteres', { ...DISPOSITIVO, versao: 'a1b2c3d4' }],
+    ['versao numérica', { ...DISPOSITIVO, versao: 1234567 }],
+    ['versao nula', { ...DISPOSITIVO, versao: null }],
+    ['versao __proto__', { ...DISPOSITIVO, versao: '__proto__' }],
+    ['versao herdada do protótipo', Object.assign(Object.create({ versao: 'a1b2c3d' }) as object, DISPOSITIVO)],
+    ['membro com versao', { tipo: 'membro', papel: 'admin', versao: 'a1b2c3d' }],
+  ])('%s → null', (_nome, payload) => {
+    expect(lerPresenca(payload)).toBeNull()
+  })
+})
+
+describe('estado-exige-versao (PLA-007, D7)', () => {
+  test('estado com versão local ou 7 hexadecimais → aceito, com a versão', () => {
+    expect(lerEstadoNoAr({ ...ESTADO, versao: 'local' })?.versao).toBe('local')
+    expect(lerMensagemDoEstado('estado', comRemetente(ESTADO))?.versao).toBe('a1b2c3d')
+  })
+
+  const semVersao: Record<string, unknown> = { ...ESTADO }
+  delete semVersao.versao
+  test.each<[string, unknown]>([
+    ['sem versao', semVersao],
+    ['versao em maiúsculas', { ...ESTADO, versao: 'A1B2C3D' }],
+    ['versao com 6 caracteres', { ...ESTADO, versao: 'a1b2c3' }],
+    ['versao numérica', { ...ESTADO, versao: 1234567 }],
+    ['versao nula', { ...ESTADO, versao: null }],
+    ['versao como objeto', { ...ESTADO, versao: { valor: 'local' } }],
+  ])('%s → null', (_nome, payload) => {
+    expect(lerEstadoNoAr(payload)).toBeNull()
+  })
+})
+
+describe('obs-com-cenas-ausentes (PLA-007, D8)', () => {
+  test('inteiro não negativo ou null → aceito no estado e na presença do palco', () => {
+    for (const cenasAusentes of [0, 2, 1000, null]) {
+      expect(lerEstadoNoAr({ ...ESTADO, obs: { ...OBS, cenasAusentes } })?.obs.cenasAusentes).toBe(cenasAusentes)
+      const presenca = lerPresenca({ tipo: 'obs_palco', dispositivoId: ID, versao: 'a1b2c3d', obs: { ...OBS, cenasAusentes } })
+      expect(presenca !== null && presenca.tipo !== 'membro' ? presenca.obs?.cenasAusentes : undefined).toBe(cenasAusentes)
+    }
+  })
+
+  const semCenas: Record<string, unknown> = { ...OBS }
+  delete semCenas.cenasAusentes
+  test.each<[string, unknown]>([
+    ['negativo', -1],
+    ['fração', 1.5],
+    ['NaN', Number.NaN],
+    ['infinito', Infinity],
+    ['acima do inteiro seguro', Number.MAX_SAFE_INTEGER + 1],
+    ['texto', '2'],
+    ['booleano', false],
+  ])('%s → null', (_nome, cenasAusentes) => {
+    expect(lerEstadoNoAr({ ...ESTADO, obs: { ...OBS, cenasAusentes } })).toBeNull()
+    expect(lerPresenca({ tipo: 'obs_palco', dispositivoId: ID, versao: 'a1b2c3d', obs: { ...OBS, cenasAusentes } })).toBeNull()
+  })
+
+  test('sem cenasAusentes → null (campo obrigatório)', () => {
+    expect(lerEstadoNoAr({ ...ESTADO, obs: semCenas })).toBeNull()
   })
 })

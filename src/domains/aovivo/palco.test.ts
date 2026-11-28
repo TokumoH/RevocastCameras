@@ -53,7 +53,7 @@ const DADOS: Dados = {
 /** A carga com o interruptor ligado (e, se dado, outro mapa). */
 const ligados = (mapa: LinhaDoMapa[] = MAPA): Dados => ({ ...DADOS, episodio: { ...DADOS.episodio, gestosLigados: true }, mapa })
 
-const SITUACAO: SituacaoDoObs = { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'conectado', versaoObs: '31.0.1', replayBuffer: true, gravando: true }
+const SITUACAO: SituacaoDoObs = { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'conectado', versaoObs: '31.0.1', replayBuffer: true, gravando: true, cenasAusentes: 0 }
 
 function canalFalso(o: { rejeitar?: boolean } = {}) {
   const comandos = new Set<(c: Comando, r: string) => void>()
@@ -389,7 +389,7 @@ describe('serviço do palco (D9)', () => {
     const m = montar()
     const inicial = m.canal.publicados.length
     expect(inicial).toBe(1)
-    expect(m.canal.publicados[0]).toEqual({ episodioId: EPISODIO, modo: 'ao_vivo', cenaObs: null, avisoId: null, avisoAte: null, ultimo: null, obs: SITUACAO, gestosLigados: false })
+    expect(m.canal.publicados[0]).toEqual({ episodioId: EPISODIO, modo: 'ao_vivo', cenaObs: null, avisoId: null, avisoAte: null, ultimo: null, obs: SITUACAO, gestosLigados: false, versao: 'local' })
     const id = novoId()
     m.canal.comando({ id, acao: 'aviso', avisoId: AVISO_2 }, ANA)
     await esvaziar()
@@ -403,6 +403,7 @@ describe('serviço do palco (D9)', () => {
       ultimo: { comandoId: id, acao: 'aviso', resultado: 'ok', motivo: null, origem: 'toque', gesto: null },
       obs: SITUACAO,
       gestosLigados: false,
+      versao: 'local',
     })
     // a falha do executor também é publicada, com o motivo da lista
     const f = montar({ respostas: { salvar_clipe: { resultado: 'falhou', motivo: 'replay_desligado' } } })

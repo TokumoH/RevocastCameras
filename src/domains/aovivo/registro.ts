@@ -67,7 +67,7 @@ const COLUNAS: readonly string[] = Object.freeze([
   'dispositivo_rotulo',
 ])
 
-const ACOES: readonly Exclude<AcaoDoGesto, 'nenhuma'>[] = Object.freeze(['clipe', 'marcador', 'cena', 'som', 'proximo_aviso', 'ocultar_aviso', 'proxima_cena'] as const)
+export const ACOES: readonly Exclude<AcaoDoGesto, 'nenhuma'>[] = Object.freeze(['clipe', 'marcador', 'cena', 'som', 'proximo_aviso', 'ocultar_aviso', 'proxima_cena'] as const)
 const TIPOS: readonly TipoDeDispositivo[] = Object.freeze(['camera', 'obs_palco', 'obs_camera'] as const)
 
 /** `timestamptz` em ISO 8601 como o PostgREST devolve: até 6 casas de fração e fuso `Z` ou `±HH:MM`. */
@@ -177,3 +177,9 @@ export function juntarEntradas(atuais: readonly EntradaDoRegistro[], novas: read
   }
   return juntas.sort(maisNovaPrimeiro).slice(0, MAXIMO_NA_TELA)
 }
+
+/**
+ * As origens de uma entrada (D2), lista fechada. Com `ACOES` (as 7 ações gravadas, nunca `nenhuma`), é a única fonte das
+ * listas que o resumo do ensaio usa para contar as ações (`checklist.ts`, VER-072, revisão N4).
+ */
+export const ORIGENS: readonly EntradaDoRegistro['origem'][] = Object.freeze(['toque', 'gesto'] as const)

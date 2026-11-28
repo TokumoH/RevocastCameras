@@ -208,7 +208,7 @@ describe('aba Ao vivo — dispositivos (Tarefa 8)', () => {
     })
     await esperar()
     // a câmera está na presença de `estudio` com a sessão atual dela
-    act(() => m.canal.sincronizarPresenca('estudio', { [SESSAO_ANTIGA]: [{ tipo: 'camera', dispositivoId: CAMERA, obs: null }] }))
+    act(() => m.canal.sincronizarPresenca('estudio', { [SESSAO_ANTIGA]: [{ tipo: 'camera', dispositivoId: CAMERA, versao: 'local', obs: null }] }))
     await esperar()
     const tabela = screen.getByRole('table', { name: 'Dispositivos' })
     const linhas = within(tabela).getAllByRole('row').slice(1)
@@ -226,7 +226,7 @@ describe('aba Ao vivo — dispositivos (Tarefa 8)', () => {
     expect(within(linhas[1]).queryByRole('button', { name: 'Revogar' })).toBeNull()
     expect(within(linhas[2]).queryByRole('button', { name: 'Revogar' })).toBeNull()
     // presença de outra sessão com o mesmo dispositivo (a antiga, antes do corte) não conta como conectado
-    act(() => m.canal.sincronizarPresenca('estudio', { [SESSAO_NOVA]: [{ tipo: 'camera', dispositivoId: CAMERA, obs: null }] }))
+    act(() => m.canal.sincronizarPresenca('estudio', { [SESSAO_NOVA]: [{ tipo: 'camera', dispositivoId: CAMERA, versao: 'local', obs: null }] }))
     await esperar()
     expect(within(screen.getAllByRole('row')[1]).getAllByRole('cell')[2].textContent).toBe('Desconectado')
   })
@@ -916,7 +916,7 @@ describe('aba Ao vivo — episódio (Tarefa 9; D7, D12)', () => {
 })
 
 /** Situação do OBS na presença do palco (D13, D14), tudo certo; cada caso muda um campo. */
-const OBS_OK: SituacaoDoObs = { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'conectado', versaoObs: '31.0.1', replayBuffer: true, gravando: true }
+const OBS_OK: SituacaoDoObs = { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'conectado', versaoObs: '31.0.1', replayBuffer: true, gravando: true, cenasAusentes: null }
 
 describe('aba Ao vivo — checklist (Tarefa 9; D13)', () => {
   const automaticos = () => within(screen.getByRole('list', { name: TEXTO_DO_CHECKLIST.automatico })).getAllByRole('listitem')
@@ -925,11 +925,11 @@ describe('aba Ao vivo — checklist (Tarefa 9; D13)', () => {
   const situacoes = () => automaticos().map((li) => li.getAttribute('data-situacao'))
   const item = (texto: string) => automaticos().find((li) => textoDe(li) === texto)
   const comPalco = async (m: ReturnType<typeof montarEpisodio>, obs: SituacaoDoObs | null, camera = true) => {
-    const presenca: Record<string, unknown[]> = { [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, obs }] }
+    const presenca: Record<string, unknown[]> = { [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, versao: 'local', obs }] }
     // desde a E4 (Tarefa 6), a câmera e o `obs_camera` levam a situação do vídeo; tudo certo = vídeo chegando e tela travada
     if (camera) {
-      presenca[SESSAO_ANTIGA] = [{ tipo: 'camera', dispositivoId: CAMERA, obs: null, video: { estado: 'conectado', telaLigada: 'travada', bateria: null } }]
-      presenca[SESSAO_OBS] = [{ tipo: 'obs_camera', dispositivoId: OBS_CAM, obs: null, video: { estado: 'conectado', telaLigada: null, bateria: null } }]
+      presenca[SESSAO_ANTIGA] = [{ tipo: 'camera', dispositivoId: CAMERA, versao: 'local', obs: null, video: { estado: 'conectado', telaLigada: 'travada', bateria: null } }]
+      presenca[SESSAO_OBS] = [{ tipo: 'obs_camera', dispositivoId: OBS_CAM, versao: 'local', obs: null, video: { estado: 'conectado', telaLigada: null, bateria: null } }]
     }
     act(() => m.canal.sincronizarPresenca('estudio', presenca))
     await esperar()
@@ -987,7 +987,7 @@ describe('aba Ao vivo — checklist (Tarefa 9; D13)', () => {
     expect(item('Tela do celular: a câmera não está conectada')?.getAttribute('data-situacao')).toBe('pendente')
     expect(situacoes()).not.toContain('info')
     // palco de outra sessão (a antiga, antes do corte) não conta
-    act(() => m.canal.sincronizarPresenca('estudio', { [SESSAO_NOVA]: [{ tipo: 'obs_palco', dispositivoId: PALCO, obs: OBS_OK }] }))
+    act(() => m.canal.sincronizarPresenca('estudio', { [SESSAO_NOVA]: [{ tipo: 'obs_palco', dispositivoId: PALCO, versao: 'local', obs: OBS_OK }] }))
     await esperar()
     expect(textos()).toContain('Palco não conectado')
   })
@@ -1148,7 +1148,7 @@ describe('aba Ao vivo — comandos (Tarefa 9)', () => {
     await esperar()
     fireEvent.click(screen.getByRole('tab', { name: 'Ao vivo' }))
     await esperar()
-    const estadoNoAr = { episodioId: EP_A, modo: 'teste', cenaObs: 'Cena Geral', avisoId: null, avisoAte: null, ultimo: null, obs: OBS_OK, gestosLigados: false, remetente: SESSAO_PALCO }
+    const estadoNoAr = { episodioId: EP_A, modo: 'teste', cenaObs: 'Cena Geral', avisoId: null, avisoAte: null, ultimo: null, obs: OBS_OK, gestosLigados: false, versao: 'local', remetente: SESSAO_PALCO }
     const regiao = () => within(secao('Comandos')).getByRole('region', { name: 'Estado' })
     act(() => canal.entregar(`episodio:${EP_A}:controle`, 'estado', estadoNoAr))
     await esperar()
@@ -1208,8 +1208,8 @@ const SEM_CONEXAO_DIRETA_NO_CHECKLIST =
   'Vídeo da câmera no OBS: Sem conexão direta com o computador. Ponha o celular e o computador na mesma rede Wi-Fi (sem isolamento de clientes) ou use o roteador ou o hotspot do computador.'
 
 type Video = { estado: string; telaLigada: 'travada' | 'sem_trava' | null; bateria: number | null }
-const presencaDaCamera = (video?: Video, id = CAMERA) => ({ tipo: 'camera', dispositivoId: id, obs: null, ...(video === undefined ? {} : { video }) })
-const presencaDaObs = (video?: Video) => ({ tipo: 'obs_camera', dispositivoId: OBS_CAM, obs: null, ...(video === undefined ? {} : { video }) })
+const presencaDaCamera = (video?: Video, id = CAMERA) => ({ tipo: 'camera', dispositivoId: id, versao: 'local', obs: null, ...(video === undefined ? {} : { video }) })
+const presencaDaObs = (video?: Video) => ({ tipo: 'obs_camera', dispositivoId: OBS_CAM, versao: 'local', obs: null, ...(video === undefined ? {} : { video }) })
 
 describe('aba Ao vivo — vídeo da câmera (E4, Tarefa 6; D13, D2)', () => {
   const presenca = async (m: ReturnType<typeof montar>, estado: Record<string, unknown[]>) => {
@@ -1236,7 +1236,7 @@ describe('aba Ao vivo — vídeo da câmera (E4, Tarefa 6; D13, D2)', () => {
     await presenca(m, {
       [SESSAO_ANTIGA]: [presencaDaCamera({ estado: 'conectado', telaLigada: 'travada', bateria: 0.5 })],
       [SESSAO_OBS]: [presencaDaObs({ estado: 'sem_conexao_direta', telaLigada: null, bateria: null })],
-      [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, obs: null }],
+      [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, versao: 'local', obs: null }],
     })
     expect(situacaoDe('Celular de gravação').querySelector('.dispositivos__situacao')?.textContent).toBe('Conectado')
     expect(fraseDe('Celular de gravação')).toBe('vídeo chegando · bateria 50%')
@@ -1265,7 +1265,7 @@ describe('aba Ao vivo — vídeo da câmera (E4, Tarefa 6; D13, D2)', () => {
     expect(situacaoDe('Câmera do OBS').textContent).toBe('Desconectado')
     expect(document.body.innerHTML).not.toContain('<b>x</b>')
     // a presença com o tipo de outro dispositivo (um `obs_camera` declarando o id da câmera) não dá frase à câmera
-    await presenca(m, { [SESSAO_ANTIGA]: [{ tipo: 'obs_camera', dispositivoId: CAMERA, obs: null, video: { estado: 'conectado', telaLigada: null, bateria: null } }] })
+    await presenca(m, { [SESSAO_ANTIGA]: [{ tipo: 'obs_camera', dispositivoId: CAMERA, versao: 'local', obs: null, video: { estado: 'conectado', telaLigada: null, bateria: null } }] })
     expect(situacaoDe('Celular de gravação').textContent).toBe('Conectado')
     expect(fraseDe('Celular de gravação')).toBeNull()
     // a presença da sessão antiga do `obs_camera` (antes do corte) não conta
@@ -1560,7 +1560,7 @@ describe('aba Ao vivo — textos do vídeo sem a rota da câmera (VER-056, N4)',
  */
 describe('aba Ao vivo — gestos (E5, Tarefa 7; D5, D7, D12)', () => {
   type Gestos = { estado: string; quadrosPorSegundo: number | null; msPorQuadro: number | null }
-  const presencaComGestos = (tipo: 'camera' | 'obs_camera', id: string, gestos?: Gestos) => ({ tipo, dispositivoId: id, obs: null, ...(gestos === undefined ? {} : { gestos }) })
+  const presencaComGestos = (tipo: 'camera' | 'obs_camera', id: string, gestos?: Gestos) => ({ tipo, dispositivoId: id, versao: 'local', obs: null, ...(gestos === undefined ? {} : { gestos }) })
   const gestos = (estado: string): Gestos => ({ estado, quadrosPorSegundo: estado === 'reconhecendo' ? 10 : null, msPorQuadro: estado === 'reconhecendo' ? 42 : null })
   const presenca = async (m: { canal: ReturnType<typeof criarCanalFalso> }, estado: Record<string, unknown[]>) => {
     act(() => m.canal.sincronizarPresenca('estudio', estado))
@@ -1579,7 +1579,7 @@ describe('aba Ao vivo — gestos (E5, Tarefa 7; D5, D7, D12)', () => {
   }
   const estadoDoPalco = (m: { canal: ReturnType<typeof criarCanalFalso> }, gestosLigados: boolean) =>
     act(() =>
-      m.canal.entregar(`episodio:${EP_A}:estado`, 'estado', { episodioId: EP_A, modo: 'teste', cenaObs: null, avisoId: null, avisoAte: null, ultimo: null, obs: OBS_OK, gestosLigados, remetente: SESSAO_PALCO }),
+      m.canal.entregar(`episodio:${EP_A}:estado`, 'estado', { episodioId: EP_A, modo: 'teste', cenaObs: null, avisoId: null, avisoAte: null, ultimo: null, obs: OBS_OK, gestosLigados, versao: 'local', remetente: SESSAO_PALCO }),
     )
 
   test('interruptor-na-aba', async () => {
@@ -1746,7 +1746,7 @@ describe('aba Ao vivo — gestos (E5, Tarefa 7; D5, D7, D12)', () => {
     expect(fraseDosGestos('Celular de gravação')).toBeNull()
     expect(document.body.innerHTML).not.toContain('<b>x</b>')
     // o palco não reconhece: nenhuma frase mesmo com `gestos` declarado por outro tipo
-    await presenca(m, { [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, obs: null }] })
+    await presenca(m, { [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, versao: 'local', obs: null }] })
     expect(fraseDosGestos('PC do estúdio')).toBeNull()
   })
 

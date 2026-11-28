@@ -350,7 +350,8 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     expect(sem.d.canal.presencas('estudio').at(-1)).toEqual({
       tipo: 'obs_palco',
       dispositivoId: DISPOSITIVO,
-      obs: { navegador: false, versaoDoPlugin: null, nivel: null, websocket: 'desligado', versaoObs: null, replayBuffer: null, gravando: null },
+      versao: 'local',
+      obs: { navegador: false, versaoDoPlugin: null, nivel: null, websocket: 'desligado', versaoObs: null, replayBuffer: null, gravando: null, cenasAusentes: null },
     })
     cleanup()
 
@@ -360,7 +361,8 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     expect(com.d.canal.presencas('estudio').at(-1)).toEqual({
       tipo: 'obs_palco',
       dispositivoId: DISPOSITIVO,
-      obs: { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'desligado', versaoObs: null, replayBuffer: true, gravando: true },
+      versao: 'local',
+      obs: { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'desligado', versaoObs: null, replayBuffer: true, gravando: true, cenasAusentes: null },
     })
   })
 

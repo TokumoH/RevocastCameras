@@ -595,7 +595,7 @@ export function PalcoNoAr({
       tipo: 'obs_palco',
       dispositivo,
       servicos,
-      presenca: () => ({ tipo: 'obs_palco', dispositivoId: dispositivo.id, obs: atual().situacao() }),
+      presenca: () => ({ tipo: 'obs_palco', dispositivoId: dispositivo.id, versao: 'local', obs: atual().situacao() }),
       // a janela de 10 s da presença (D13 do PLA-005) é da situação do vídeo; o palco já só remarca quando a situação
       // do OBS muda (`situacaoPublicada`) e segue como na E3, marcando na hora (VER-052)
       presencaMinimaMs: 0,

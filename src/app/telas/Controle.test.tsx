@@ -51,11 +51,11 @@ const SONS: Som[] = [{ id: SOM, midiaId: '60000000-0000-4000-8000-000000000001',
 const aviso = (id: string, episodioId: string, titulo: string, ordem: number): Aviso => ({ id, episodioId, titulo, texto: 'Texto', link: null, imagemMidiaId: null, duracaoS: 10, ordem })
 const AVISOS: Aviso[] = [aviso(AVISO, EP, 'Inscrições JIF', 0), aviso(AVISO2, EP, 'Festa Revoada', 1), aviso(AVISO_EP2, EP2, 'Aviso da sexta', 0)]
 
-const OBS = { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'conectado', versaoObs: '31.0.1', replayBuffer: true, gravando: true }
+const OBS = { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'conectado', versaoObs: '31.0.1', replayBuffer: true, gravando: true, cenasAusentes: null }
 const controle = (id = EP) => `episodio:${id}:controle`
 /** O tópico do estado no ar (VER-047): só o palco publica aqui; o `/controle` só lê. */
 const estadoT = (id = EP) => `episodio:${id}:estado`
-const estadoNoAr = (o: Record<string, unknown> = {}) => ({ episodioId: EP, modo: 'teste', cenaObs: null, avisoId: null, avisoAte: null, ultimo: null, obs: OBS, gestosLigados: false, remetente: PALCO, ...o })
+const estadoNoAr = (o: Record<string, unknown> = {}) => ({ episodioId: EP, modo: 'teste', cenaObs: null, avisoId: null, avisoAte: null, ultimo: null, obs: OBS, gestosLigados: false, versao: 'local', remetente: PALCO, ...o })
 
 /** Esvazia as promessas pendentes e anda `ms` no relógio falso (dentro do `act`). */
 async function esperar(ms = 0) {
@@ -162,7 +162,7 @@ function montarSonda(o: { estudioDeFora?: boolean } = {}) {
 }
 
 function palcoPresente(m: Montado) {
-  act(() => m.canal.sincronizarPresenca('estudio', { [PALCO]: [{ tipo: 'obs_palco', dispositivoId: DISPOSITIVO, obs: null }] }))
+  act(() => m.canal.sincronizarPresenca('estudio', { [PALCO]: [{ tipo: 'obs_palco', dispositivoId: DISPOSITIVO, versao: 'local', obs: null }] }))
 }
 
 /** Monta com episódio, espera os canais conectarem e põe o palco na presença de `estudio`. */
@@ -402,7 +402,7 @@ describe('/controle por toque (Tarefa 7)', () => {
     render(<Controle titulo="Controle" dependencias={f.dependencias({ obterAoVivo, obterPreparacao: () => s.prep.servicos })} />)
     await esperar()
     expect(screen.getByText('Apresentadora')).toBeTruthy()
-    act(() => s.canal.sincronizarPresenca('estudio', { [PALCO]: [{ tipo: 'obs_palco', dispositivoId: DISPOSITIVO, obs: null }] }))
+    act(() => s.canal.sincronizarPresenca('estudio', { [PALCO]: [{ tipo: 'obs_palco', dispositivoId: DISPOSITIVO, versao: 'local', obs: null }] }))
     await esperar()
     fireEvent.click(botao('✂️ CLIPE'))
     await esperar()

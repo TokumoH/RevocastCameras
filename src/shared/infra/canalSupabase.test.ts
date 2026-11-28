@@ -13,8 +13,8 @@ const CMD = '2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a'
 const TOPICO_CONTROLE = `episodio:${EP}:controle`
 const TOPICO_ESTADO = `episodio:${EP}:estado`
 
-const OBS = { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'desligado', versaoObs: null, replayBuffer: null, gravando: null } as const
-const ESTADO: EstadoNoAr = { episodioId: EP, modo: 'teste', cenaObs: 'Cena Abertura', avisoId: null, avisoAte: null, ultimo: null, obs: { ...OBS }, gestosLigados: false }
+const OBS = { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'desligado', versaoObs: null, replayBuffer: null, gravando: null, cenasAusentes: null } as const
+const ESTADO: EstadoNoAr = { episodioId: EP, modo: 'teste', cenaObs: 'Cena Abertura', avisoId: null, avisoAte: null, ultimo: null, obs: { ...OBS }, gestosLigados: false, versao: 'local' }
 
 /** Fila de agendamento manual: nenhum ouvinte roda até `rodar()` (prova que nada roda dentro do callback). */
 function montar() {
@@ -200,7 +200,7 @@ describe('criarFabricaDeCanais', () => {
     expect(canal.presencas).toHaveLength(3)
 
     m.rt.emitirPresenca(canal, 'sync', {
-      [OUTRO]: [{ tipo: 'obs_palco', dispositivoId: DISP, obs: { ...OBS }, presence_ref: 'r1' }],
+      [OUTRO]: [{ tipo: 'obs_palco', dispositivoId: DISP, versao: 'local', obs: { ...OBS }, presence_ref: 'r1' }],
       [EU]: [{ tipo: 'membro', papel: 'admin', presence_ref: 'r2' }, { tipo: 'membro', papel: 'dono', presence_ref: 'r3' }],
       'nao-e-uuid': [{ tipo: 'membro', papel: 'equipe' }],
       [DISP.toUpperCase()]: [{ tipo: 'membro', papel: 'equipe' }],
@@ -209,7 +209,7 @@ describe('criarFabricaDeCanais', () => {
     expect(presentes.mock.calls).toEqual([
       [
         [
-          { usuario: OUTRO, presenca: { tipo: 'obs_palco', dispositivoId: DISP, obs: { ...OBS } } },
+          { usuario: OUTRO, presenca: { tipo: 'obs_palco', dispositivoId: DISP, versao: 'local', obs: { ...OBS } } },
           { usuario: EU, presenca: { tipo: 'membro', papel: 'admin' } },
         ],
       ],
@@ -648,7 +648,7 @@ describe('criarFabricaDeCanais', () => {
     m.rodar()
     expect(cedo).not.toHaveBeenCalled()
     m.rt.emitirStatus(canal, 'SUBSCRIBED')
-    m.rt.emitirPresenca(canal, 'sync', { [OUTRO]: [{ tipo: 'obs_palco', dispositivoId: DISP, obs: null, presence_ref: 'r1' }] })
+    m.rt.emitirPresenca(canal, 'sync', { [OUTRO]: [{ tipo: 'obs_palco', dispositivoId: DISP, versao: 'local', obs: null, presence_ref: 'r1' }] })
     m.rodar()
     expect(pa).toHaveBeenCalledTimes(1)
     // a alça aberta depois do sync (o painel depois do useAoVivo) recebe logo a presença atual, adiada
@@ -657,7 +657,7 @@ describe('criarFabricaDeCanais', () => {
     b.aoMudarPresenca(pb)
     expect(pb).not.toHaveBeenCalled()
     m.rodar()
-    expect(pb.mock.calls).toEqual([[[{ usuario: OUTRO, presenca: { tipo: 'obs_palco', dispositivoId: DISP, obs: null } }]]])
+    expect(pb.mock.calls).toEqual([[[{ usuario: OUTRO, presenca: { tipo: 'obs_palco', dispositivoId: DISP, versao: 'local', obs: null } }]]])
     expect(pa).toHaveBeenCalledTimes(1) // a primeira alça não recebe de novo
     // reconectando: a presença guardada pode estar velha; nada é entregue até o próximo sync
     m.rt.emitirStatus(canal, 'TIMED_OUT')

@@ -175,6 +175,7 @@ export function criarPalco(d: DependenciasDoPalco): {
     ultimo: null,
     obs: d.executor.situacao(),
     gestosLigados: d.dados.episodio.gestosLigados === true,
+    versao: 'local', // valor neutro até a Tarefa 4 da E6, que traz a versão do build (PLA-007, D7)
   }
 
   /**

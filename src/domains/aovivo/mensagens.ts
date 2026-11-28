@@ -3,6 +3,7 @@ import { ehGesto, lerSituacaoDosGestos, type SituacaoDosGestos } from '../captur
 import { lerSituacaoDoVideo, type SituacaoDoVideo } from '../captura/sinais'
 import type { Gesto } from '../preparacao/gestos'
 import { UUID } from '../preparacao/midia'
+import { lerVersao, type Versao } from './checklist'
 
 /*
  * Mensagens dos canais `estudio`, `episodio:<id>:controle` e, desde o VER-047, `episodio:<id>:estado` (DES-001 §8;
@@ -56,16 +57,19 @@ export interface SituacaoDoObs {
   versaoObs: string | null
   replayBuffer: boolean | null
   gravando: boolean | null
+  /** Desde a E6 (PLA-007, D8): quantas cenas cadastradas o OBS não tem; `null` = não se sabe (pendente no checklist). */
+  cenasAusentes: number | null
 }
 
 /**
  * Corpo da presença em `estudio` (D14): a chave é o `auth.uid()`; sem e-mail e sem nome. Desde a E4 (PLA-005, D13), a
  * presença de `camera` e `obs_camera` pode levar `video` (a situação do vídeo daquele lado); no `obs_palco`, não. Desde a E5
  * (PLA-006, D12), as mesmas duas podem levar `gestos` (a situação do reconhecimento; nenhum quadro, ponto ou pontuação).
+ * Desde a E6 (PLA-007, D7), os três dispositivos levam a `versao` do app (obrigatória); o membro, não.
  */
 export type PresencaNoEstudio =
   | { tipo: 'membro'; papel: 'admin' | 'equipe' | 'apresentadora' }
-  | { tipo: TipoDeDispositivo; dispositivoId: string; obs: SituacaoDoObs | null; video?: SituacaoDoVideo; gestos?: SituacaoDosGestos }
+  | { tipo: TipoDeDispositivo; dispositivoId: string; versao: Versao; obs: SituacaoDoObs | null; video?: SituacaoDoVideo; gestos?: SituacaoDosGestos }
 
 /** Comando por toque (D9); o `id` (uuid) deduplica no palco. */
 export type Comando = { id: string } & (
@@ -134,6 +138,8 @@ export interface EstadoNoAr {
   ultimo: UltimoNoAr | null
   obs: SituacaoDoObs
   gestosLigados: boolean
+  /** Desde a E6 (PLA-007, D7): a versão do app do palco (`local` ou 7 hexadecimais minúsculos). */
+  versao: Versao
 }
 
 const ACOES: readonly Comando['acao'][] = Object.freeze(['cena', 'som', 'aviso', 'proxima_cena', 'proximo_aviso', 'ocultar_aviso', 'clipe', 'marcador'] as const)
@@ -250,7 +256,7 @@ export function lerComando(payload: unknown): Comando | null {
   return { id, acao: 'aviso', avisoId: valor }
 }
 
-const CHAVES_DO_OBS = ['navegador', 'versaoDoPlugin', 'nivel', 'websocket', 'versaoObs', 'replayBuffer', 'gravando']
+const CHAVES_DO_OBS = ['navegador', 'versaoDoPlugin', 'nivel', 'websocket', 'versaoObs', 'replayBuffer', 'gravando', 'cenasAusentes']
 
 function todasPresentes(o: Objeto, chaves: readonly string[]): boolean {
   return chaves.every((c) => Object.hasOwn(o, c))
@@ -267,13 +273,15 @@ function versaoOuNula(v: unknown): v is string | null {
 function lerSituacaoDoObs(valor: unknown): SituacaoDoObs | null {
   const o = objetoComChaves(valor, CHAVES_DO_OBS)
   if (o === null || !todasPresentes(o, CHAVES_DO_OBS)) return null
-  const { navegador, versaoDoPlugin, nivel, websocket, versaoObs, replayBuffer, gravando } = o
+  const { navegador, versaoDoPlugin, nivel, websocket, versaoObs, replayBuffer, gravando, cenasAusentes } = o
   if (typeof navegador !== 'boolean') return null
   if (!versaoOuNula(versaoDoPlugin) || !versaoOuNula(versaoObs)) return null
   if (nivel !== null && !(typeof nivel === 'number' && Number.isInteger(nivel) && nivel >= 0 && nivel <= NIVEL_MAXIMO)) return null
   if (!daLista(websocket, ESTADOS_DO_WEBSOCKET)) return null
   if (!booleanoOuNulo(replayBuffer) || !booleanoOuNulo(gravando)) return null
-  return { navegador, versaoDoPlugin, nivel, websocket, versaoObs, replayBuffer, gravando }
+  // desde a E6 (D8): inteiro não negativo ou `null`
+  if (cenasAusentes !== null && !(typeof cenasAusentes === 'number' && Number.isSafeInteger(cenasAusentes) && cenasAusentes >= 0)) return null
+  return { navegador, versaoDoPlugin, nivel, websocket, versaoObs, replayBuffer, gravando, cenasAusentes }
 }
 
 const CHAVES_DO_ULTIMO = ['comandoId', 'acao', 'resultado', 'motivo', 'origem', 'gesto']
@@ -302,17 +310,19 @@ function lerUltimo(valor: unknown): EstadoNoAr['ultimo'] | undefined {
   return { comandoId, acao, resultado, motivo, origem, gesto: origem === 'gesto' ? (gesto as Gesto) : null }
 }
 
-const CHAVES_DO_ESTADO = ['episodioId', 'modo', 'cenaObs', 'avisoId', 'avisoAte', 'ultimo', 'obs', 'gestosLigados']
+const CHAVES_DO_ESTADO = ['episodioId', 'modo', 'cenaObs', 'avisoId', 'avisoAte', 'ultimo', 'obs', 'gestosLigados', 'versao']
 
 /**
  * Estado no ar: `cenaObs` até 200 caracteres; `avisoAte` finito e ≥ 0; `motivo` da lista fixa; `gestosLigados` booleano
- * (desde a E5); todos os campos presentes.
+ * (desde a E5); `versao` por `lerVersao` (desde a E6, D7); todos os campos presentes.
  */
 export function lerEstadoNoAr(payload: unknown): EstadoNoAr | null {
   const o = objetoComChaves(payload, [...CHAVES_DO_ESTADO, 'remetente'])
   if (o === null || !remetenteValido(o) || !todasPresentes(o, CHAVES_DO_ESTADO)) return null
   const { episodioId, modo, cenaObs, avisoId, avisoAte, gestosLigados } = o
   if (!ehUuid(episodioId)) return null
+  const versao = lerVersao(o.versao)
+  if (versao === null) return null
   if (typeof gestosLigados !== 'boolean') return null
   if (modo !== 'ao_vivo' && modo !== 'teste') return null
   if (cenaObs !== null && !textoAte(cenaObs, TAMANHO_DA_CENA_OBS)) return null
@@ -322,7 +332,7 @@ export function lerEstadoNoAr(payload: unknown): EstadoNoAr | null {
   if (ultimo === undefined) return null
   const obs = lerSituacaoDoObs(o.obs)
   if (obs === null) return null
-  return { episodioId, modo, cenaObs, avisoId, avisoAte, ultimo, obs, gestosLigados }
+  return { episodioId, modo, cenaObs, avisoId, avisoAte, ultimo, obs, gestosLigados, versao }
 }
 
 function referenciaValida(o: Objeto): boolean {
@@ -352,6 +362,7 @@ const TIPOS_COM_VIDEO: readonly TipoDeDispositivo[] = Object.freeze(['camera', '
  * Um registro de presença de `estudio` (o `presence_ref` do realtime-js é tolerado e descartado). O `video` opcional
  * (desde a E4) só vale em `camera` e `obs_camera` e passa por `lerSituacaoDoVideo`; no `obs_palco`, ou inválido → `null`.
  * O `gestos` opcional (desde a E5, D12 do PLA-006) segue a mesma regra, por `lerSituacaoDosGestos`; os dois juntos valem.
+ * A `versao` (desde a E6, PLA-007, D7) é obrigatória nos três dispositivos e passa por `lerVersao`; no membro, é chave fora da forma.
  */
 export function lerPresenca(payload: unknown): PresencaNoEstudio | null {
   if (typeof payload !== 'object' || payload === null) return null
@@ -363,15 +374,17 @@ export function lerPresenca(payload: unknown): PresencaNoEstudio | null {
     return daLista(papel, PAPEIS) ? { tipo, papel } : null
   }
   if (!daLista(tipo, TIPOS_DE_DISPOSITIVO)) return null
-  const o = objetoComChaves(payload, ['tipo', 'dispositivoId', 'obs', 'video', 'gestos', 'presence_ref'])
-  if (o === null || !referenciaValida(o) || !todasPresentes(o, ['dispositivoId', 'obs'])) return null
+  const o = objetoComChaves(payload, ['tipo', 'dispositivoId', 'versao', 'obs', 'video', 'gestos', 'presence_ref'])
+  if (o === null || !referenciaValida(o) || !todasPresentes(o, ['dispositivoId', 'versao', 'obs'])) return null
   const dispositivoId = campo(o, 'dispositivoId')
   if (!ehUuid(dispositivoId)) return null
+  const versao = lerVersao(o.versao)
+  if (versao === null) return null
   const obs = o.obs === null ? null : lerSituacaoDoObs(o.obs)
   if (o.obs !== null && obs === null) return null
   const temVideo = Object.hasOwn(o, 'video')
   const temGestos = Object.hasOwn(o, 'gestos')
-  if (!temVideo && !temGestos) return { tipo, dispositivoId, obs }
+  if (!temVideo && !temGestos) return { tipo, dispositivoId, versao, obs }
   if (!TIPOS_COM_VIDEO.includes(tipo)) return null
   const video = temVideo ? lerSituacaoDoVideo(o.video) : undefined
   const gestos = temGestos ? lerSituacaoDosGestos(o.gestos) : undefined
@@ -379,6 +392,7 @@ export function lerPresenca(payload: unknown): PresencaNoEstudio | null {
   return {
     tipo,
     dispositivoId,
+    versao,
     obs,
     ...(video === undefined ? {} : { video }),
     ...(gestos === undefined ? {} : { gestos }),

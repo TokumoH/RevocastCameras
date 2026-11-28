@@ -69,7 +69,7 @@ describe('rotas de dispositivo: pareamento (D3, D4)', () => {
     if (frase !== null) expect(await screen.findByText(frase)).toBeTruthy()
     else await waitFor(() => expect(d.chamadas.parear).toHaveLength(1))
     // presença em `estudio` com o próprio dispositivo, sem OBS
-    await waitFor(() => expect(d.canal.presencas('estudio')).toEqual([{ tipo, dispositivoId: DISPOSITIVO, obs: null, ...extra }]))
+    await waitFor(() => expect(d.canal.presencas('estudio')).toEqual([{ tipo, dispositivoId: DISPOSITIVO, versao: 'local', obs: null, ...extra }]))
     expect(d.canal.abertos()).toEqual(['estudio'])
     if (frase === null) expect(container.textContent).toBe('')
   })

@@ -306,9 +306,9 @@ describe('executor do OBS (Integração OBS, D1, D9, D10)', () => {
 
   test('situacao', async () => {
     const { executor } = montar({ obs: obsFalso({ nivel: 4, status: { gravando: true, replayBuffer: false } }) })
-    expect(executor.situacao()).toEqual({ navegador: true, versaoDoPlugin: '2.24.0', nivel: null, websocket: 'conectado', versaoObs: null, replayBuffer: null, gravando: null })
+    expect(executor.situacao()).toEqual({ navegador: true, versaoDoPlugin: '2.24.0', nivel: null, websocket: 'conectado', versaoObs: null, replayBuffer: null, gravando: null, cenasAusentes: null })
     const s = await executor.atualizarSituacao()
-    expect(s).toEqual({ navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'conectado', versaoObs: '31.0.1', replayBuffer: false, gravando: true })
+    expect(s).toEqual({ navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'conectado', versaoObs: '31.0.1', replayBuffer: false, gravando: true, cenasAusentes: null })
     expect(executor.situacao()).toEqual(s)
     // cópia: mexer no objeto devolvido não muda o executor
     s.nivel = 5
