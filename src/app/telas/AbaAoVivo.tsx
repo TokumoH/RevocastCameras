@@ -8,7 +8,7 @@ import type { MensagemDoEstudio, PresencaNoEstudio, SituacaoDoObs } from '../../
 import type { EstadoDosGestos, SituacaoDosGestos } from '../../domains/captura/gestos'
 import type { EstadoDoVideo, SituacaoDoVideo } from '../../domains/captura/sinais'
 import { ErroDoAoVivo } from '../../domains/aovivo/portas'
-import type { CanalDoEstudio, EstadoDoCanal, FabricaDeCanais, RepositorioDoAoVivo, RespostaDoEnvio } from '../../domains/aovivo/portas'
+import type { CanalDoEstudio, EstadoDoCanal, FabricaDeCanais, LeitorDoRegistro, RepositorioDoAoVivo, RespostaDoEnvio } from '../../domains/aovivo/portas'
 import { NIVEL_DE_CONTROLE } from '../../domains/obs/portas'
 import { VERSAO_MINIMA_DO_OBS, versaoAtende } from '../../domains/obs/versao'
 import type { Episodio } from '../../domains/preparacao/episodios'
@@ -22,6 +22,7 @@ import type { Dependencias } from '../dependencias'
 import { useAoVivo } from '../useAoVivo'
 import type { AoVivo } from '../useAoVivo'
 import { FRASE_SEM_CONEXAO_DIRETA, TEXTO_SEM_TRAVA } from './textosDoVideo'
+import { RegistroDeAcoes } from './RegistroDeAcoes'
 
 /** Enquanto um código vale, a lista de dispositivos é consultada de 3 em 3 s para ver o pareamento (D5). */
 export const INTERVALO_DA_CONSULTA_MS = 3000
@@ -485,6 +486,7 @@ export function AbaAoVivo({
   origem,
   reavaliar,
   copiar,
+  registro,
 }: {
   repo: RepositorioDoAoVivo
   estudio: CanalDoEstudio | null
@@ -502,6 +504,8 @@ export function AbaAoVivo({
   reavaliar: () => void
   /** Escreve na área de transferência; `null` quando o navegador não oferece (o campo fica selecionável). */
   copiar: ((texto: string) => Promise<void>) | null
+  /** A leitura do registro de ações (PLA-007, D5; Tarefa 5): o `RegistroDeAcoes` abaixo dos comandos. */
+  registro: LeitorDoRegistro
 }): ReactNode {
   const [carga, setCarga] = useState<Carga>({ tipo: 'carregando' })
   const [pareamento, setPareamento] = useState<Pareamento>({ estado: 'nenhum' })
@@ -935,6 +939,8 @@ export function AbaAoVivo({
       />
       <ChecklistDoAoVivo itens={[...itensDoChecklist(situacaoDoPalco, itensDoVideoNaAba), ...itensDosGestosNaAba]} />
       {av.episodio !== null && <SecaoDosComandos av={av} bloqueado={episodioOcupado} />}
+      {/* o registro do episódio ativo, relido pelos eventos do estado no ar (PLA-007, D6; Tarefa 5) */}
+      {av.episodio !== null && <RegistroDeAcoes leitor={registro} episodioId={av.episodio.id} aoVivo ultimo={av.estadoNoAr?.ultimo ?? null} canal={av.canal} />}
     </div>
   )
 }

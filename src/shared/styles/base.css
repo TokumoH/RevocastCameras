@@ -582,3 +582,23 @@ html.obs-camera { color-scheme: light; }
 .situacao-dos-gestos { display: block; min-width: 12ch; max-width: 28ch; margin-top: 4px; font-size: 15px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
 .reconhecer-gestos { display: grid; gap: 4px; min-width: 14ch; margin-bottom: 8px; font-size: 15px; font-weight: 700; }
 .reconhecer-gestos select { min-height: 44px; max-width: 100%; font: inherit; }
+
+/* Registro de ações (PLA-007, Tarefa 5; D6): uma linha por ação, que quebra dentro dela a 320 px; a hora em algarismos
+   tabulares; "TESTE" em pílula com os tokens (`--ink` sobre `--pink-soft`, que trocam juntos no modo escuro); nada sai da largura da tela. */
+.registro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.registro h2 { font-size: 28px; }
+.registro h3 { font-size: 20px; line-height: 1.2; }
+.registro__cabeca { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; min-width: 0; }
+.registro__lista { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.registro__linha { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; padding: 8px 12px; background: var(--card); border: var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.registro__hora { font-weight: 800; font-variant-numeric: tabular-nums; }
+.registro__origem, .registro__autor { min-width: 0; font-size: 15px; color: var(--gray); }
+.registro__acao { flex: 1 1 14ch; min-width: 0; }
+.registro__teste { padding: 0 8px; font-size: 13px; font-weight: 800; letter-spacing: 0.04em; color: var(--ink); background: var(--pink-soft); border: 2px solid var(--ink); border-radius: 999px; }
+.registro__mais { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; }
+.registro__dica { min-width: 0; font-size: 15px; color: var(--gray); overflow-wrap: anywhere; }
+.registro-do-episodio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; min-width: 0; margin-top: 16px; }
+.registro-do-episodio > .registro { justify-self: stretch; }
+.registro-do-episodio__nome { font-weight: 800; overflow-wrap: anywhere; }
+/* os botões do registro com alvo de toque de 44 px (revisão da T5, N1); só eles, o resto do `.botao--pequeno` não muda */
+.botao--registro { min-height: 44px; }

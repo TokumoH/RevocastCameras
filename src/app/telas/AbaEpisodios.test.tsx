@@ -4,8 +4,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { Aviso, Episodio } from '../../domains/preparacao/episodios'
 import type { Midia } from '../../domains/preparacao/midia'
 import { ErroDePreparacao } from '../../domains/preparacao/portas'
-import { criarFalsosDePreparacao, usuarioGoogle } from '../servicosFalsos'
+import type { LeitorDoRegistro } from '../../domains/aovivo/portas'
+import { criarFalsosDePreparacao, criarRegistroFalso, usuarioGoogle } from '../servicosFalsos'
 import { AbaEpisodios } from './AbaEpisodios'
+import { TEXTO_DO_REGISTRO } from './RegistroDeAcoes'
 
 afterEach(cleanup)
 
@@ -49,7 +51,11 @@ function aviso(id: string, titulo: string, ordem: number, extra: Partial<Aviso> 
   return { id, episodioId: RASCUNHO.id, titulo, texto: '', link: null, imagemMidiaId: null, duracaoS: 10, ordem, ...extra }
 }
 
-function abrir(inicial: Parameters<typeof criarFalsosDePreparacao>[0] = {}, ativo: { id: string; modo: 'ao_vivo' | 'teste' } | null | 'falha' = null) {
+function abrir(
+  inicial: Parameters<typeof criarFalsosDePreparacao>[0] = {},
+  ativo: { id: string; modo: 'ao_vivo' | 'teste' } | null | 'falha' = null,
+  registro: LeitorDoRegistro = criarRegistroFalso().leitor,
+) {
   const f = criarFalsosDePreparacao(inicial)
   const reavaliar = vi.fn()
   const episodioAtivo = vi.fn(async () => {
@@ -62,7 +68,7 @@ function abrir(inicial: Parameters<typeof criarFalsosDePreparacao>[0] = {}, ativ
   const listarAvisos = vi.fn(f.servicos.episodios.listarAvisos)
   f.servicos.episodios.listarAvisos = listarAvisos
   const usuario = usuarioGoogle('equipe@revocast.test', ID_USUARIO)
-  const tela = render(<AbaEpisodios servicos={f.servicos} usuario={usuario} reavaliar={reavaliar} episodioAtivo={episodioAtivo} />)
+  const tela = render(<AbaEpisodios servicos={f.servicos} usuario={usuario} reavaliar={reavaliar} episodioAtivo={episodioAtivo} registro={registro} />)
   return { f, reavaliar, listarEpisodios, listarAvisos, episodioAtivo, ...tela }
 }
 
@@ -640,7 +646,15 @@ describe('aba Episódios', () => {
     const f = criarFalsosDePreparacao({ episodios: [RASCUNHO] })
     f.falharProxima('episodios.listar', new ErroDePreparacao('sessao_expirada'))
     const reavaliar = vi.fn()
-    render(<AbaEpisodios servicos={f.servicos} usuario={usuarioGoogle('equipe@revocast.test', ID_USUARIO)} reavaliar={reavaliar} episodioAtivo={async () => null} />)
+    render(
+      <AbaEpisodios
+        servicos={f.servicos}
+        usuario={usuarioGoogle('equipe@revocast.test', ID_USUARIO)}
+        reavaliar={reavaliar}
+        episodioAtivo={async () => null}
+        registro={criarRegistroFalso().leitor}
+      />,
+    )
     expect(await screen.findByText('Não foi possível carregar os episódios.')).toBeTruthy()
     expect(reavaliar).toHaveBeenCalledTimes(1)
     expect((screen.getByRole('button', { name: 'Criar episódio' }) as HTMLButtonElement).disabled).toBe(true)
@@ -703,5 +717,52 @@ describe('aba Episódios', () => {
     await screen.findByText(NAO_CONCLUIU)
     observador.disconnect()
     expect(focoNaHora).toBe(regiao)
+  })
+})
+
+describe('aba Episódios — registro de ações (PLA-007, Tarefa 5; D6)', () => {
+  const entrada = (n: number, titulo: string) => ({
+    id: `aa000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`,
+    criadoEm: `2026-11-10T20:00:0${n}.000000+00:00`,
+    origem: 'toque' as const,
+    acao: 'proximo_aviso' as const,
+    teste: false,
+    cena: null,
+    som: null,
+    aviso: { id: `ab000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`, titulo },
+    autor: { tipo: 'membro' as const, nome: 'Ana' },
+  })
+
+  test('registro-do-episodio', async () => {
+    const r = criarRegistroFalso()
+    r.responder({ entradas: [entrada(1, 'Aviso do episódio 0')], cursor: null, cheia: false }, { entradas: [entrada(2, 'Aviso do episódio 1')], cursor: null, cheia: false })
+    abrir({ episodios: [RASCUNHO, ENCERRADO] }, null, r.leitor)
+    await carregada()
+    expect(screen.queryByRole('region', { name: TEXTO_DO_REGISTRO.titulo })).toBeNull()
+    // "Registro" em cada episódio abre o componente com aquele id, como histórico (sem `aria-live`, sem releitura automática)
+    const botaoDe = async (titulo: string) => within(await linhaDe(titulo)).getByRole('button', { name: 'Registro' }) as HTMLButtonElement
+    expect(await botaoDe('Episódio 1')).toBeTruthy()
+    fireEvent.click(await botaoDe('Episódio 0'))
+    const regiao = await screen.findByRole('region', { name: TEXTO_DO_REGISTRO.titulo })
+    expect(await within(regiao).findByText('aviso no ar: Aviso do episódio 0', { exact: false })).toBeTruthy()
+    expect(r.chamadas).toEqual([{ episodioId: ENCERRADO.id, cursor: null }])
+    expect(within(regiao).getByRole('list').hasAttribute('aria-live')).toBe(false)
+    expect(within(regiao).getByRole('heading', { level: 3 }).textContent).toBe(TEXTO_DO_REGISTRO.titulo)
+    expect((await botaoDe('Episódio 0')).getAttribute('aria-pressed')).toBe('true')
+    // outro episódio: lista nova
+    fireEvent.click(await botaoDe('Episódio 1'))
+    expect(await screen.findByText('aviso no ar: Aviso do episódio 1', { exact: false })).toBeTruthy()
+    expect(screen.queryByText('aviso no ar: Aviso do episódio 0', { exact: false })).toBeNull()
+    expect(r.chamadas).toEqual([
+      { episodioId: ENCERRADO.id, cursor: null },
+      { episodioId: RASCUNHO.id, cursor: null },
+    ])
+    // fechar: o foco volta ao "Registro" da linha (revisão da T5, N7); os botões do registro têm 44 px (N1)
+    expect((await botaoDe('Episódio 1')).classList.contains('botao--registro')).toBe(true)
+    const fechar = screen.getByRole('button', { name: 'Fechar registro' })
+    expect(fechar.classList.contains('botao--registro')).toBe(true)
+    fireEvent.click(fechar)
+    expect(screen.queryByRole('region', { name: TEXTO_DO_REGISTRO.titulo })).toBeNull()
+    expect(document.activeElement).toBe(await botaoDe('Episódio 1'))
   })
 })

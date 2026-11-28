@@ -6,7 +6,8 @@ import type { Dispositivo, TipoDeDispositivo } from '../../domains/acesso/dispos
 import type { Papel } from '../../domains/acesso/papeis'
 import type { SituacaoDoObs } from '../../domains/aovivo/mensagens'
 import { ErroDoAoVivo } from '../../domains/aovivo/portas'
-import type { FabricaDeCanais, RepositorioDoAoVivo } from '../../domains/aovivo/portas'
+import type { FabricaDeCanais, LeitorDoRegistro, RepositorioDoAoVivo } from '../../domains/aovivo/portas'
+import type { EntradaDoRegistro } from '../../domains/aovivo/registro'
 import type { Cena } from '../../domains/preparacao/cenas'
 import type { Episodio } from '../../domains/preparacao/episodios'
 import type { Som } from '../../domains/preparacao/midia'
@@ -15,7 +16,7 @@ import { matrizDoQr } from '../../shared/infra/qr'
 import { CodigoQr } from '../../shared/ui/CodigoQr'
 import { App } from '../App'
 import type { ServicosDeAoVivo } from '../servicos'
-import { aoVivoVazio, criarCanalFalso, criarFalsos, criarFalsosDePreparacao, preparacaoVazia, usuarioGoogle } from '../servicosFalsos'
+import { aoVivoVazio, criarCanalFalso, criarFalsos, criarFalsosDePreparacao, criarRegistroFalso, preparacaoVazia, usuarioGoogle } from '../servicosFalsos'
 import { REABRIR_CANAIS_MS } from '../canais'
 import { useEstudio } from '../useEstudio'
 import { lerArquivoDoRepositorio } from '../lerArquivoDoRepositorio'
@@ -31,6 +32,7 @@ import {
   linhaDosGestos,
 } from './AbaAoVivo'
 import { TEXTO_DA_CAMERA } from './CameraNoAr'
+import { ESPERA_DO_REGISTRO_MS, TEXTO_DO_REGISTRO } from './RegistroDeAcoes'
 import { FRASE_SEM_CONEXAO_DIRETA, TEXTO_SEM_TRAVA } from './textosDoVideo'
 
 /*
@@ -126,8 +128,15 @@ function AbaComEstudio(p: Omit<PropsDaAba, 'estudio' | 'estadoDoEstudio'> & { se
 }
 
 /** Props da aba que a parte 1 (dispositivos) não usa: ao vivo sem episódio, Preparação vazia. */
-function propsDoAoVivo(canais: FabricaDeCanais, o: { preparacao?: ServicosDePreparacao; papel?: Papel } = {}) {
-  return { canais, preparacao: o.preparacao ?? preparacaoVazia(), usuario: USUARIO, papel: o.papel ?? ('equipe' as Papel), aoVoltarAVer: SEM_VOLTA }
+function propsDoAoVivo(canais: FabricaDeCanais, o: { preparacao?: ServicosDePreparacao; papel?: Papel; registro?: LeitorDoRegistro } = {}) {
+  return {
+    canais,
+    preparacao: o.preparacao ?? preparacaoVazia(),
+    usuario: USUARIO,
+    papel: o.papel ?? ('equipe' as Papel),
+    aoVoltarAVer: SEM_VOLTA,
+    registro: o.registro ?? criarRegistroFalso().leitor,
+  }
 }
 
 function montar(o: { dispositivos?: Dispositivo[]; copiar?: ((t: string) => Promise<void>) | null; semCanal?: boolean } = {}) {
@@ -658,14 +667,14 @@ function bancoDeTeste(o: { episodios?: Episodio[]; teste?: string | null; dispos
   }
 }
 
-function montarEpisodio(o: { episodios?: Episodio[]; teste?: string | null; dispositivos?: Dispositivo[]; semCanal?: boolean } = {}) {
+function montarEpisodio(o: { episodios?: Episodio[]; teste?: string | null; dispositivos?: Dispositivo[]; semCanal?: boolean; registro?: LeitorDoRegistro } = {}) {
   const b = bancoDeTeste(o)
   const canal = criarCanalFalso()
   const reavaliar = vi.fn()
   const tela = render(
     <AbaComEstudio
       repo={b.repo}
-      {...propsDoAoVivo(canal.canais(EU), { preparacao: b.preparacao })}
+      {...propsDoAoVivo(canal.canais(EU), { preparacao: b.preparacao, registro: o.registro })}
       semCanal={o.semCanal}
       origem={ORIGEM}
       reavaliar={reavaliar}
@@ -1832,3 +1841,60 @@ describe('aba Ao vivo — gestos (E5, Tarefa 7; D5, D7, D12)', () => {
 })
 
 const OUTRA_SESSAO_DE_MEMBRO = 'a1b2c3d4-0000-4000-8000-0000000000ee'
+
+const entradaDoRegistro = (n: number, titulo: string): EntradaDoRegistro => ({
+  id: `aa000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`,
+  criadoEm: `2026-11-27T11:00:0${n}.000000+00:00`,
+  origem: 'toque',
+  acao: 'proximo_aviso',
+  teste: true,
+  cena: null,
+  som: null,
+  aviso: { id: `ab000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`, titulo },
+  autor: { tipo: 'membro', nome: 'Ana' },
+})
+
+/** Espera a condição (VER-068): uma volta de promessas e 1 ms do relógio falso por vez, com teto. */
+async function ateQue(condicao: () => boolean) {
+  for (let i = 0; !condicao(); i++) {
+    if (i > 500) throw new Error('a condição não chegou')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+  }
+}
+
+describe('aba Ao vivo — registro de ações (PLA-007, Tarefa 5; D6)', () => {
+  test('registro-na-aba', async () => {
+    const r = criarRegistroFalso()
+    r.responder({ entradas: [entradaDoRegistro(1, 'Aviso de A')], cursor: null, cheia: false })
+    const m = montarEpisodio({ teste: EP_A, registro: r.leitor })
+    const registro = () => screen.getByRole('region', { name: TEXTO_DO_REGISTRO.titulo })
+    await ateQue(() => screen.queryByText('aviso no ar: Aviso de A') !== null)
+    // abaixo dos comandos, com o episódio ativo, e anunciando as linhas novas
+    expect(secao('Comandos').compareDocumentPosition(registro()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(r.chamadas).toEqual([{ episodioId: EP_A, cursor: null }])
+    expect(within(registro()).getByRole('list').getAttribute('aria-live')).toBe('polite')
+    // o estado no ar com `ok` (pelo `:estado` do episódio) relê depois de ESPERA_DO_REGISTRO_MS
+    const ok = { comandoId: 'c1000000-0000-4000-8000-000000000001', acao: 'clipe', resultado: 'ok', motivo: null, origem: 'toque', gesto: null }
+    const estadoNoAr = { episodioId: EP_A, modo: 'teste', cenaObs: null, avisoId: null, avisoAte: null, ultimo: ok, obs: OBS_OK, gestosLigados: false, versao: 'local', remetente: SESSAO_PALCO }
+    act(() => m.canal.entregar(`episodio:${EP_A}:estado`, 'estado', estadoNoAr))
+    await ateQue(() => (within(secao('Comandos')).getByRole('region', { name: 'Estado' }).textContent ?? '').includes('Clipe ✓'))
+    expect(r.chamadas).toHaveLength(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ESPERA_DO_REGISTRO_MS - 1)
+    })
+    expect(r.chamadas).toHaveLength(1)
+    await ateQue(() => r.chamadas.length === 2)
+    expect(r.chamadas[1]).toEqual({ episodioId: EP_A, cursor: null })
+    // troca de episódio → lista nova, lida com o episódio novo
+    r.responder({ entradas: [entradaDoRegistro(2, 'Aviso de B')], cursor: null, cheia: false })
+    fireEvent.click(botao('Sair do modo teste'))
+    await ateQue(() => screen.queryByRole('region', { name: TEXTO_DO_REGISTRO.titulo }) === null)
+    fireEvent.change(seletor(), { target: { value: EP_B } })
+    fireEvent.click(botao('Usar no modo teste'))
+    await ateQue(() => screen.queryByText('aviso no ar: Aviso de B') !== null)
+    expect(r.chamadas.at(-1)).toEqual({ episodioId: EP_B, cursor: null })
+    expect(screen.queryByText('aviso no ar: Aviso de A')).toBeNull()
+  })
+})

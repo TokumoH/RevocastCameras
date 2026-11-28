@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import type { UsuarioDaSessao } from '../../domains/acesso/sessao'
-import type { RepositorioDoAoVivo } from '../../domains/aovivo/portas'
+import type { LeitorDoRegistro, RepositorioDoAoVivo } from '../../domains/aovivo/portas'
 import { conferirAviso, conferirEpisodio, normalizarLink, podeExcluirEpisodio, trocarOrdem } from '../../domains/preparacao/episodios'
 import type { Aviso, Episodio, EstadoDoEpisodio } from '../../domains/preparacao/episodios'
 import type { Midia } from '../../domains/preparacao/midia'
@@ -9,6 +9,7 @@ import { ErroDePreparacao } from '../../domains/preparacao/portas'
 import type { MotivoDaPreparacao, ServicosDePreparacao } from '../../domains/preparacao/portas'
 import { Mensagem } from '../../shared/ui/Mensagem'
 import { urlDePreviaAceita } from './AbaBiblioteca'
+import { RegistroDeAcoes } from './RegistroDeAcoes'
 
 /** Textos fixos da aba (PLA-003, Tarefa 7). Nenhum vem do servidor nem de um erro. */
 export const TEXTO_DOS_EPISODIOS = {
@@ -124,12 +125,15 @@ export function AbaEpisodios({
   usuario,
   reavaliar,
   episodioAtivo,
+  registro,
 }: {
   servicos: ServicosDePreparacao
   usuario: UsuarioDaSessao
   reavaliar: () => void
   /** `episodio_ativo()` (porta do ao vivo): antes de excluir, a aba confere se o episódio é o do modo teste (VER-046, I3). */
   episodioAtivo: RepositorioDoAoVivo['episodioAtivo']
+  /** A leitura do registro de ações (PLA-007, D5, D6; Tarefa 5): "Registro" em cada episódio abre o histórico, sem releitura automática. */
+  registro: LeitorDoRegistro
 }): ReactNode {
   const [carga, setCarga] = useState<Carga>({ tipo: 'carregando' })
   const [recado, setRecado] = useState<Recado | null>(null)
@@ -143,6 +147,8 @@ export function AbaEpisodios({
   const [editando, setEditando] = useState<string | null>(null)
   const [confirmarAviso, setConfirmarAviso] = useState<string | null>(null)
   const [previas, setPrevias] = useState<Record<string, string>>({})
+  /** O episódio cujo registro de ações está aberto abaixo da lista (`null` com nenhum). */
+  const [registroDe, setRegistroDe] = useState<string | null>(null)
   const prefixo = useId()
 
   const montada = useRef(true)
@@ -599,6 +605,8 @@ export function AbaEpisodios({
 
   function lista(): ReactNode {
     const episodios = porData(dados?.episodios ?? [])
+    // um episódio excluído (aqui ou por fora) fecha o registro dele
+    const registroDeAberto = registroDe === null ? null : (episodios.find((e) => e.id === registroDe) ?? null)
     return (
       <>
         <h3 id={`${prefixo}-novo`}>Novo episódio</h3>
@@ -652,14 +660,43 @@ export function AbaEpisodios({
                     <td>{dataNaTela(e.data)}</td>
                     <td>{ROTULO_DO_ESTADO[e.estado]}</td>
                     <td>
-                      <button ref={refDoBotao(`abrir:${e.id}`)} type="button" className="botao botao--pequeno botao--ciano" disabled={ocupado} onClick={() => aoAbrir(e)}>
-                        Abrir
-                      </button>
+                      <div className="tabela__acoes">
+                        <button ref={refDoBotao(`abrir:${e.id}`)} type="button" className="botao botao--pequeno botao--ciano" disabled={ocupado} onClick={() => aoAbrir(e)}>
+                          Abrir
+                        </button>
+                        <button
+                          ref={refDoBotao(`registro:${e.id}`)}
+                          type="button"
+                          className="botao botao--pequeno botao--contorno botao--registro"
+                          aria-pressed={registroDe === e.id}
+                          onClick={() => setRegistroDe((atual) => (atual === e.id ? null : e.id))}
+                        >
+                          Registro
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {/* o histórico de um episódio (PLA-007, D6): o mesmo componente da aba Ao vivo, sem releitura automática */}
+        {registroDeAberto !== null && (
+          <div className="registro-do-episodio">
+            <p className="registro-do-episodio__nome">{registroDeAberto.titulo}</p>
+            <RegistroDeAcoes leitor={registro} episodioId={registroDeAberto.id} aoVivo={false} ultimo={null} canal={null} nivelDoTitulo={3} />
+            <button
+              type="button"
+              className="botao botao--pequeno botao--contorno botao--registro"
+              onClick={() => {
+                // o foco volta ao "Registro" da linha (revisão da T5, N7), como nas outras ações da aba
+                focoPendente.current = { tipo: 'botao', chave: `registro:${registroDeAberto.id}` }
+                setRegistroDe(null)
+              }}
+            >
+              Fechar registro
+            </button>
           </div>
         )}
       </>
