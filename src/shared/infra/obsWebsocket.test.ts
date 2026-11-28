@@ -49,9 +49,12 @@ function montar() {
   return { ws, sockets, ultimo: () => sockets[sockets.length - 1] }
 }
 
-const esperar = async () => {
-  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
-}
+/**
+ * Espera o `Identify` (op 1) sair depois do `Hello`. Com senha, ele só sai depois de dois `crypto.subtle.digest`,
+ * que rodam fora da thread do teste (pool de threads do libuv) e não têm número fixo de voltas do laço de eventos:
+ * a espera é pela condição, não por um número de `setTimeout(0)` (VER-068). O limite fica abaixo dos 5 s do teste.
+ */
+const esperarIdentify = (s: SocketFalso) => vi.waitFor(() => expect(s.enviados).toHaveLength(1), { timeout: 4000, interval: 1 })
 
 const HELLO_COM_SENHA = { op: 0, d: { obsStudioVersion: '31.0.1', obsWebSocketVersion: '5.5.4', rpcVersion: 1, authentication: { challenge: CHALLENGE, salt: SALT } } }
 const HELLO_SEM_SENHA = { op: 0, d: { obsStudioVersion: '31.0.1', obsWebSocketVersion: '5.5.4', rpcVersion: 1 } }
@@ -59,7 +62,7 @@ const HELLO_SEM_SENHA = { op: 0, d: { obsStudioVersion: '31.0.1', obsWebSocketVe
 async function conectado(m = montar()) {
   const p = m.ws.conectar({ porta: 4455, senha: SENHA })
   m.ultimo().receber(HELLO_COM_SENHA)
-  await esperar()
+  await esperarIdentify(m.ultimo())
   m.ultimo().receber({ op: 2, d: { negotiatedRpcVersion: 1 } })
   expect(await p).toBe('conectado')
   return m
@@ -76,7 +79,7 @@ describe('obs-websocket v5 sem biblioteca (D10)', () => {
     const p = m.ws.conectar({ porta: 4455, senha: SENHA })
     expect(m.ultimo().url).toBe('ws://127.0.0.1:4455')
     m.ultimo().receber(HELLO_COM_SENHA)
-    await esperar()
+    await esperarIdentify(m.ultimo())
     const esperado = sha256Base64(sha256Base64(SENHA + SALT) + CHALLENGE)
     expect(m.ultimo().quadros()).toEqual([{ op: 1, d: { rpcVersion: 1, authentication: esperado, eventSubscriptions: 0 } }])
     m.ultimo().receber({ op: 2, d: { negotiatedRpcVersion: 1 } })
@@ -85,7 +88,7 @@ describe('obs-websocket v5 sem biblioteca (D10)', () => {
     const doc = montar()
     const pd = doc.ws.conectar({ porta: 4455, senha: 'supersecretpassword' })
     doc.ultimo().receber(HELLO_COM_SENHA)
-    await esperar()
+    await esperarIdentify(doc.ultimo())
     expect(doc.ultimo().quadros()[0].d.authentication).toBe('1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4=')
     doc.ws.fechar()
     expect(await pd).toBe('sem_conexao')
@@ -114,7 +117,7 @@ describe('obs-websocket v5 sem biblioteca (D10)', () => {
     const m = montar()
     const p = m.ws.conectar({ porta: 4455, senha: SENHA })
     m.ultimo().receber(HELLO_SEM_SENHA)
-    await esperar()
+    await esperarIdentify(m.ultimo())
     expect(m.ultimo().quadros()).toEqual([{ op: 1, d: { rpcVersion: 1, eventSubscriptions: 0 } }])
     m.ultimo().receber({ op: 2, d: { negotiatedRpcVersion: 1 } })
     expect(await p).toBe('conectado')
@@ -124,7 +127,7 @@ describe('obs-websocket v5 sem biblioteca (D10)', () => {
     const m = montar()
     const p = m.ws.conectar({ porta: 4455, senha: 'outra-senha-de-teste' })
     m.ultimo().receber(HELLO_COM_SENHA)
-    await esperar()
+    await esperarIdentify(m.ultimo())
     m.ultimo().fechar(4009)
     expect(await p).toBe('senha_errada')
     // depois disso, nada é pedido ao OBS
@@ -294,7 +297,7 @@ describe('obs-websocket v5 sem biblioteca (D10)', () => {
     const p = m.ws.conectar({ porta: 4455, senha: SENHA })
     expect(await m.ws.versao()).toBeNull()
     m.ultimo().receber(HELLO_COM_SENHA)
-    await esperar()
+    await esperarIdentify(m.ultimo())
     expect(await m.ws.marcar('X')).toBe(false)
     expect(m.ws.conectado()).toBe(false)
     expect(m.ultimo().quadros().map((q) => q.op)).toEqual([1])
@@ -309,7 +312,7 @@ describe('obs-websocket v5 sem biblioteca (D10)', () => {
     const m = montar()
     const p = m.ws.conectar({ porta: 4455, senha: SENHA })
     m.ultimo().receber(HELLO_COM_SENHA)
-    await esperar()
+    await esperarIdentify(m.ultimo())
     m.ultimo().receber('não é json')
     m.ultimo().receber({ op: 99, d: null })
     m.ultimo().receber({ op: 2, d: { negotiatedRpcVersion: 1 } })
@@ -321,7 +324,7 @@ describe('obs-websocket v5 sem biblioteca (D10)', () => {
     const e = montar()
     const pe = e.ws.conectar({ porta: 4455, senha: SENHA })
     e.ultimo().receber(HELLO_COM_SENHA)
-    await esperar()
+    await esperarIdentify(e.ultimo())
     e.ultimo().fechar(4009)
     await pe
     const todos = [...m.sockets, ...e.sockets]
