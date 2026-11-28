@@ -19,7 +19,8 @@ import { aoVivoVazio, criarCanalFalso, criarFalsos, criarFalsosDePreparacao, pre
 import { REABRIR_CANAIS_MS } from '../canais'
 import { useEstudio } from '../useEstudio'
 import { lerArquivoDoRepositorio } from '../lerArquivoDoRepositorio'
-import { AbaAoVivo, INTERVALO_DA_CONSULTA_MS, TEXTO_DA_ABA_AO_VIVO, TEXTO_DO_CHECKLIST, TEXTO_DO_EPISODIO } from './AbaAoVivo'
+import { TEXTO_DOS_GESTOS } from '../../shared/ui/PainelDeComandos'
+import { AbaAoVivo, INTERVALO_DA_CONSULTA_MS, TEXTO_DA_ABA_AO_VIVO, TEXTO_DA_SITUACAO_DOS_GESTOS, TEXTO_DO_CHECKLIST, TEXTO_DO_EPISODIO } from './AbaAoVivo'
 import { TEXTO_DA_CAMERA } from './CameraNoAr'
 import { FRASE_SEM_CONEXAO_DIRETA, TEXTO_SEM_TRAVA } from './textosDoVideo'
 
@@ -45,6 +46,7 @@ const dispositivo = (o: Partial<Dispositivo> & { id: string; tipo: TipoDeDisposi
   usuarioAnonimoId: null,
   pareadoEm: null,
   revogadoEm: null,
+  reconhecerNo: 'celular',
   ...o,
 })
 
@@ -75,12 +77,19 @@ function repoDeTeste(inicial: Dispositivo[]) {
     d.revogadoEm = new Date().toISOString()
     return { usuario: d.usuarioAnonimoId }
   })
-  const repo: RepositorioDoAoVivo = { ...aoVivoVazio().repo, listarDispositivos, criarCodigo, revogar }
+  // E5 (Tarefa 7): o interruptor devolve o valor pedido (D4); onde reconhecer grava na linha da câmera (D5)
+  const definirGestosLigados = vi.fn(async (_episodioId: string, ligado: boolean) => ligado)
+  const definirReconhecimento = vi.fn(async (id: string, local: 'celular' | 'computador') => {
+    lista = lista.map((d) => (d.id === id ? { ...d, reconhecerNo: local } : d))
+  })
+  const repo: RepositorioDoAoVivo = { ...aoVivoVazio().repo, listarDispositivos, criarCodigo, revogar, definirGestosLigados, definirReconhecimento }
   return {
     repo,
     listarDispositivos,
     criarCodigo,
     revogar,
+    definirGestosLigados,
+    definirReconhecimento,
     /** O aparelho leu o QR e pareou: a linha passa a ter a sessão nova (o `parear_dispositivo` do banco). */
     parear(id: string, usuario: string) {
       lista = lista.map((d) => (d.id === id ? { ...d, usuarioAnonimoId: usuario, pareadoEm: new Date().toISOString(), revogadoEm: null } : d))
@@ -1534,3 +1543,240 @@ describe('aba Ao vivo — textos do vídeo sem a rota da câmera (VER-056, N4)',
     expect(TEXTO_DA_CAMERA.sem_conexao_direta).toBe(FRASE_SEM_CONEXAO_DIRETA)
   })
 })
+
+/*
+ * E5, Tarefa 7 (PLA-006, D5, D7, D12): na aba, o mesmo interruptor do `/controle` (o `PainelDeComandos`), o seletor
+ * "Reconhecer gestos" de cada câmera (`definir_reconhecimento` e depois `dispositivo_mudou` em `estudio`), a situação dos
+ * gestos da presença na lista e o item "Gestos" no checklist.
+ */
+describe('aba Ao vivo — gestos (E5, Tarefa 7; D5, D7, D12)', () => {
+  type Gestos = { estado: string; quadrosPorSegundo: number | null; msPorQuadro: number | null }
+  const presencaComGestos = (tipo: 'camera' | 'obs_camera', id: string, gestos?: Gestos) => ({ tipo, dispositivoId: id, obs: null, ...(gestos === undefined ? {} : { gestos }) })
+  const gestos = (estado: string): Gestos => ({ estado, quadrosPorSegundo: estado === 'reconhecendo' ? 10 : null, msPorQuadro: estado === 'reconhecendo' ? 42 : null })
+  const presenca = async (m: { canal: ReturnType<typeof criarCanalFalso> }, estado: Record<string, unknown[]>) => {
+    act(() => m.canal.sincronizarPresenca('estudio', estado))
+    await esperar()
+  }
+  const linhaDe = (rotulo: string) => screen.getByRole('cell', { name: rotulo }).closest('tr') as HTMLElement
+  const fraseDosGestos = (rotulo: string) => linhaDe(rotulo).querySelector('.situacao-dos-gestos')?.textContent ?? null
+  const seletorDe = (rotulo: string) => within(linhaDe(rotulo)).getByLabelText(TEXTO_DA_ABA_AO_VIVO.reconhecerGestos) as HTMLSelectElement
+  const automaticos = () => within(screen.getByRole('list', { name: TEXTO_DO_CHECKLIST.automatico })).getAllByRole('listitem')
+  const itemDosGestos = () => {
+    const achados = automaticos()
+      .map((li) => [li.querySelector('.checklist__texto')?.textContent ?? '', li.getAttribute('data-situacao')] as const)
+      .filter(([t]) => t.startsWith('Gestos'))
+    expect(achados.length).toBeLessThanOrEqual(1)
+    return achados[0] ?? null
+  }
+  const estadoDoPalco = (m: { canal: ReturnType<typeof criarCanalFalso> }, gestosLigados: boolean) =>
+    act(() =>
+      m.canal.entregar(`episodio:${EP_A}:estado`, 'estado', { episodioId: EP_A, modo: 'teste', cenaObs: null, avisoId: null, avisoAte: null, ultimo: null, obs: OBS_OK, gestosLigados, remetente: SESSAO_PALCO }),
+    )
+
+  test('interruptor-na-aba', async () => {
+    const m = montarEpisodio({ teste: EP_A })
+    await esperar()
+    const comandos = secao('Comandos')
+    const interruptor = () => within(comandos).getByRole('switch', { name: TEXTO_DOS_GESTOS.interruptor }) as HTMLButtonElement
+    expect(interruptor().disabled).toBe(true) // sem estado no ar
+    estadoDoPalco(m, false)
+    await esperar()
+    expect(interruptor().getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.dispositivos.definirGestosLigados).toHaveBeenCalledWith(EP_A, true)
+    expect(within(comandos).getByText(TEXTO_DOS_GESTOS.mudando)).toBeTruthy()
+    estadoDoPalco(m, true)
+    await esperar()
+    expect(interruptor().getAttribute('aria-checked')).toBe('true')
+    expect(within(comandos).queryByText(TEXTO_DOS_GESTOS.mudando)).toBeNull()
+    // o mesmo componente do `/controle`: a pílula com a classe de 44 px
+    expect(interruptor().classList.contains('botao-grande')).toBe(true)
+    // durante uma ação no episódio (do clique até a nova consulta), o interruptor fica desabilitado como os comandos
+    let responder: () => void = () => {}
+    m.definirModoTeste.mockImplementationOnce(() => new Promise<void>((ok) => (responder = ok)))
+    fireEvent.click(botao('Sair do modo teste'))
+    await esperar()
+    expect(interruptor().disabled).toBe(true)
+    responder()
+    await esperar()
+  })
+
+  test('interruptor-na-aba-desliga-sem-canal', async () => {
+    // VER-064 (revisão, I1): a mesma regra do `/controle`; a aba passa `podeDesligarGestos` só fora da ação no episódio
+    const m = montarEpisodio({ teste: EP_A })
+    await esperar()
+    const comandos = secao('Comandos')
+    const interruptor = () => within(comandos).getByRole('switch', { name: TEXTO_DOS_GESTOS.interruptor }) as HTMLButtonElement
+    estadoDoPalco(m, true)
+    act(() => m.canal.definirEstado(`episodio:${EP_A}:controle`, 'reconectando'))
+    await esperar()
+    expect(within(comandos).getByRole('button', { name: '✂️ CLIPE' })).toHaveProperty('disabled', true)
+    expect(interruptor().disabled).toBe(false)
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.dispositivos.definirGestosLigados).toHaveBeenCalledWith(EP_A, false)
+    // desligados e ainda sem canal: ligar fica desabilitado
+    estadoDoPalco(m, false)
+    await esperar()
+    expect(interruptor().getAttribute('aria-checked')).toBe('false')
+    expect(interruptor().disabled).toBe(true)
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.dispositivos.definirGestosLigados).toHaveBeenCalledTimes(1)
+  })
+
+  test('onde-reconhecer', async () => {
+    const m = montar({ dispositivos: [CAMERA_PAREADA, PALCO_PAREADO, OBS_CAM_PAREADA] })
+    await esperar()
+    const seletor = seletorDe('Celular de gravação')
+    expect(seletor.value).toBe('celular')
+    expect(Array.from(seletor.options, (o) => [o.value, o.textContent])).toEqual([
+      ['celular', 'no celular'],
+      ['computador', 'no computador'],
+    ])
+    // só a câmera escolhe onde reconhecer (o `reconhecer_no` só existe nela)
+    expect(within(linhaDe('PC do estúdio')).queryByLabelText(TEXTO_DA_ABA_AO_VIVO.reconhecerGestos)).toBeNull()
+    expect(within(linhaDe('Câmera do OBS')).queryByLabelText(TEXTO_DA_ABA_AO_VIVO.reconhecerGestos)).toBeNull()
+    // o alvo de toque de 44 px (revisão, N4): a classe própria, sem mexer nos outros `.tabela select`
+    expect(seletor.closest('label')?.classList.contains('reconhecer-gestos')).toBe(true)
+    const css = await lerArquivoDoRepositorio('src/shared/styles/base.css')
+    expect(css).toMatch(/\.reconhecer-gestos select \{[^}]*min-height: 44px;/)
+    // primeiro o banco, depois o aviso em `estudio` (a câmera e o `obs_camera` releem a situação)
+    let avisosAntesDaFuncao = -1
+    m.definirReconhecimento.mockImplementationOnce(async (id, local) => {
+      avisosAntesDaFuncao = m.enviados().filter((e) => e.evento === 'dispositivo_mudou').length
+      m.alterar(id, { reconhecerNo: local })
+    })
+    const leituras = m.listarDispositivos.mock.calls.length
+    fireEvent.change(seletor, { target: { value: 'computador' } })
+    await esperar()
+    expect(m.definirReconhecimento).toHaveBeenCalledWith(CAMERA, 'computador')
+    expect(avisosAntesDaFuncao).toBe(0)
+    expect(m.enviados()).toEqual([{ evento: 'dispositivo_mudou', dispositivoId: CAMERA, remetente: EU }])
+    // a lista é relida: o seletor mostra o que o banco gravou
+    expect(m.listarDispositivos.mock.calls.length).toBeGreaterThan(leituras)
+    expect(seletorDe('Celular de gravação').value).toBe('computador')
+    expect(screen.getByText(TEXTO_DA_ABA_AO_VIVO.reconhecimentoMudou)).toBeTruthy()
+    // erro: frase fixa, nenhum aviso, o seletor volta ao que o banco tem
+    m.definirReconhecimento.mockRejectedValueOnce(new ErroDoAoVivo('rede'))
+    fireEvent.change(seletorDe('Celular de gravação'), { target: { value: 'celular' } })
+    await esperar()
+    expect(screen.getByText(TEXTO_DA_ABA_AO_VIVO.naoMudouReconhecimento)).toBeTruthy()
+    expect(m.enviados().filter((e) => e.evento === 'dispositivo_mudou')).toHaveLength(1)
+    expect(seletorDe('Celular de gravação').value).toBe('computador')
+    expect(m.reavaliar).not.toHaveBeenCalled()
+    // acesso negado: a mesma frase e a guarda confere de novo
+    m.definirReconhecimento.mockRejectedValueOnce(new ErroDoAoVivo('negado'))
+    fireEvent.change(seletorDe('Celular de gravação'), { target: { value: 'celular' } })
+    await esperar()
+    expect(screen.getByText(TEXTO_DA_ABA_AO_VIVO.naoMudouReconhecimento)).toBeTruthy()
+    expect(m.reavaliar).toHaveBeenCalledTimes(1)
+    // sem canal: vale no banco, e a aba diz que o aviso não saiu
+    cleanup()
+    const n = montar({ dispositivos: [CAMERA_PAREADA], semCanal: true })
+    await esperar()
+    fireEvent.change(seletorDe('Celular de gravação'), { target: { value: 'computador' } })
+    await esperar()
+    expect(n.definirReconhecimento).toHaveBeenCalledWith(CAMERA, 'computador')
+    expect(screen.getByText(TEXTO_DA_ABA_AO_VIVO.reconhecimentoSemAviso)).toBeTruthy()
+  })
+
+  test('onde-reconhecer-so-camera-nao-revogada', async () => {
+    // revisão, N3: a câmera revogada não escolhe onde reconhecer (o banco também recusa; a linha fica só para o histórico)
+    const m = montar({ dispositivos: [{ ...CAMERA_PAREADA, revogadoEm: PAREADO_EM }, OBS_CAM_PAREADA] })
+    await esperar()
+    expect(within(linhaDe('Celular de gravação')).queryByLabelText(TEXTO_DA_ABA_AO_VIVO.reconhecerGestos)).toBeNull()
+    expect(screen.queryByLabelText(TEXTO_DA_ABA_AO_VIVO.reconhecerGestos)).toBeNull()
+    // revogada por outro painel depois de aberta a aba: o seletor sai na releitura do `dispositivo_mudou`
+    cleanup()
+    const n = montar({ dispositivos: [CAMERA_PAREADA] })
+    await esperar()
+    expect(seletorDe('Celular de gravação')).toBeTruthy()
+    n.alterar(CAMERA, { revogadoEm: PAREADO_EM })
+    act(() => n.canal.entregar('estudio', 'dispositivo_mudou', { dispositivoId: CAMERA, remetente: 'a1b2c3d4-0000-4000-8000-000000000002' }))
+    await esperar()
+    expect(within(linhaDe('Celular de gravação')).getAllByRole('cell')[2].textContent).toBe('Revogado')
+    expect(within(linhaDe('Celular de gravação')).queryByLabelText(TEXTO_DA_ABA_AO_VIVO.reconhecerGestos)).toBeNull()
+    expect(m.definirReconhecimento).not.toHaveBeenCalled()
+    expect(n.definirReconhecimento).not.toHaveBeenCalled()
+  })
+
+  test('situacao-dos-gestos-na-lista', async () => {
+    const m = montar({ dispositivos: [CAMERA_PAREADA, PALCO_PAREADO, OBS_CAM_PAREADA] })
+    await esperar()
+    // sem `gestos` na presença: nenhuma frase
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA)] })
+    expect(fraseDosGestos('Celular de gravação')).toBeNull()
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('reconhecendo'))] })
+    expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: reconhecendo')
+    // `lento` e `sem_suporte` no celular: com a sugestão de reconhecer no computador
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('lento'))] })
+    expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: lento neste aparelho · reconheça no computador')
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('sem_suporte'))] })
+    expect(fraseDosGestos('Celular de gravação')).toBe('Gestos: sem suporte neste aparelho · reconheça no computador')
+    // cada situação tem a sua frase fixa; nada vem da presença
+    for (const [estado, frase] of Object.entries({
+      desligados: 'desligados',
+      outro_aparelho: 'no outro aparelho',
+      aguardando_video: 'aguardando o vídeo',
+      carregando: 'carregando o reconhecedor',
+      falhou: 'o reconhecedor falhou',
+    })) {
+      await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos(estado))] })
+      expect(fraseDosGestos('Celular de gravação')).toBe(`Gestos: ${frase}`)
+      expect(TEXTO_DA_SITUACAO_DOS_GESTOS[estado as keyof typeof TEXTO_DA_SITUACAO_DOS_GESTOS]).toBe(frase)
+    }
+    // o `obs_camera` (o computador) também mostra a sua; a sugestão é só para o celular
+    await presenca(m, { [SESSAO_OBS]: [presencaComGestos('obs_camera', OBS_CAM, gestos('lento'))] })
+    expect(fraseDosGestos('Câmera do OBS')).toBe('Gestos: lento neste aparelho')
+    expect(fraseDosGestos('Celular de gravação')).toBeNull() // a câmera saiu da presença
+    // presença inválida (estado fora da lista, números negativos) é descartada inteira: desconectado, sem frase
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, { estado: '<b>x</b>', quadrosPorSegundo: null, msPorQuadro: null })] })
+    expect(fraseDosGestos('Celular de gravação')).toBeNull()
+    expect(document.body.innerHTML).not.toContain('<b>x</b>')
+    // o palco não reconhece: nenhuma frase mesmo com `gestos` declarado por outro tipo
+    await presenca(m, { [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, obs: null }] })
+    expect(fraseDosGestos('PC do estúdio')).toBeNull()
+  })
+
+  test('checklist-gestos', async () => {
+    const m = montarEpisodio({ dispositivos: [CAMERA_PAREADA, PALCO_PAREADO, OBS_CAM_PAREADA] })
+    await esperar()
+    // sem episódio: nenhum item de gestos (o interruptor é do episódio)
+    expect(itemDosGestos()).toBeNull()
+    fireEvent.change(seletor(), { target: { value: EP_A } })
+    fireEvent.click(botao('Usar no modo teste'))
+    await esperar()
+    // com episódio e sem estado no ar: desconhecido
+    expect(itemDosGestos()).toEqual([TEXTO_DO_CHECKLIST.gestosDesconhecidos, 'pendente'])
+    // desligados: uma escolha, não uma pendência
+    estadoDoPalco(m, false)
+    await esperar()
+    expect(itemDosGestos()).toEqual([TEXTO_DO_CHECKLIST.gestosDesligados, 'pronto'])
+    // ligados, o celular (padrão) reconhecendo
+    estadoDoPalco(m, true)
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('reconhecendo'))] })
+    expect(itemDosGestos()).toEqual(['Gestos ligados: reconhecendo', 'pronto'])
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('lento'))] })
+    expect(itemDosGestos()).toEqual(['Gestos ligados: lento neste aparelho · reconheça no computador', 'pendente'])
+    // o aparelho que reconhece fora da presença, ou sem a situação dos gestos
+    await presenca(m, {})
+    expect(itemDosGestos()).toEqual([TEXTO_DO_CHECKLIST.gestosSemAparelho, 'pendente'])
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA)] })
+    expect(itemDosGestos()).toEqual([TEXTO_DO_CHECKLIST.gestosSemSituacao, 'pendente'])
+    // no computador: vale a situação do `obs_camera` desta câmera, não a do celular
+    m.dispositivos.alterar(CAMERA, { reconhecerNo: 'computador' })
+    act(() => m.canal.entregar('estudio', 'dispositivo_mudou', { dispositivoId: CAMERA, remetente: OUTRA_SESSAO_DE_MEMBRO }))
+    await esperar()
+    await presenca(m, {
+      [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('outro_aparelho'))],
+      [SESSAO_OBS]: [presencaComGestos('obs_camera', OBS_CAM, gestos('reconhecendo'))],
+    })
+    expect(itemDosGestos()).toEqual(['Gestos ligados: reconhecendo', 'pronto'])
+    await presenca(m, { [SESSAO_ANTIGA]: [presencaComGestos('camera', CAMERA, gestos('reconhecendo'))] })
+    expect(itemDosGestos()).toEqual([TEXTO_DO_CHECKLIST.gestosSemAparelho, 'pendente'])
+  })
+})
+
+const OUTRA_SESSAO_DE_MEMBRO = 'a1b2c3d4-0000-4000-8000-0000000000ee'

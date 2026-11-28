@@ -16,6 +16,7 @@ import { ESPERA_MAXIMA_DA_CONSULTA_MS, REAVALIACOES_DA_LEITURA, useAoVivo } from
 import type { AoVivo } from '../useAoVivo'
 import { REABRIR_CANAIS_MS } from '../canais'
 import { useEstudio } from '../useEstudio'
+import { ESPERA_DO_INTERRUPTOR_MS, TEXTO_DOS_GESTOS } from '../../shared/ui/PainelDeComandos'
 import { Controle, ConteudoDoControle, TEXTO_DO_CONTROLE } from './Controle'
 
 /*
@@ -69,13 +70,16 @@ function servicosDeTeste(o: { ativo?: { id: string; modo: 'ao_vivo' | 'teste' } 
   const canal = criarCanalFalso({ conectarSozinho: o.conectarSozinho })
   let ativo = o.ativo === undefined ? { id: EP, modo: 'teste' as const } : o.ativo
   const episodioAtivo = vi.fn(async () => (ativo === null ? null : { ...ativo }))
-  const aoVivo: ServicosDeAoVivo = { repo: { ...aoVivoVazio().repo, episodioAtivo }, canais: canal.canais }
+  // E5 (Tarefa 7): o interruptor devolve o valor pedido, como `definir_gestos_ligados` (D4)
+  const definirGestosLigados = vi.fn(async (_episodioId: string, ligado: boolean) => ligado)
+  const aoVivo: ServicosDeAoVivo = { repo: { ...aoVivoVazio().repo, episodioAtivo, definirGestosLigados }, canais: canal.canais }
   const prep = criarFalsosDePreparacao({ episodios: EPISODIOS, cenas: CENAS, sons: o.sons ?? SONS, avisos: o.avisos ?? AVISOS })
   return {
     canal,
     aoVivo,
     prep,
     episodioAtivo,
+    definirGestosLigados,
     definirAtivo(a: { id: string; modo: 'ao_vivo' | 'teste' } | null) {
       ativo = a
     },
@@ -817,5 +821,285 @@ describe('/controle por toque (Tarefa 7)', () => {
     m.voltar()
     await esperar()
     expect(m.reavaliar).toHaveBeenCalledTimes(REAVALIACOES_DA_LEITURA + 1)
+  })
+})
+
+/*
+ * E5, Tarefa 7 (PLA-006, D4, D6, D7): o interruptor dos gestos e a confirmação do gesto no `PainelDeComandos`. O switch
+ * segue o `gestosLigados` do estado no ar (nunca o clique); "Mudando…" até o estado chegar com o valor pedido ou até
+ * `ESPERA_DO_INTERRUPTOR_MS`; cada erro vira uma frase fixa.
+ */
+describe('/controle: interruptor e confirmação dos gestos (E5, Tarefa 7)', () => {
+  const interruptor = () => screen.getByRole('switch', { name: TEXTO_DOS_GESTOS.interruptor }) as HTMLButtonElement
+  const ligado = () => interruptor().getAttribute('aria-checked')
+  const estado = (m: Montado, o: Record<string, unknown>) => {
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr(o)))
+  }
+  const ultimoGesto = () => document.querySelector('.ultimo-gesto')?.textContent ?? null
+  const GESTO = 'f0000000-0000-4000-8000-0000000000aa'
+
+  test('interruptor-segue-o-estado', async () => {
+    const m = await pronto()
+    estado(m, { gestosLigados: false })
+    await esperar()
+    expect(ligado()).toBe('false')
+    expect(interruptor().disabled).toBe(false)
+    expect(within(interruptor()).getByText(TEXTO_DOS_GESTOS.desligados)).toBeTruthy()
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.definirGestosLigados).toHaveBeenCalledTimes(1)
+    expect(m.definirGestosLigados).toHaveBeenCalledWith(EP, true)
+    // o clique não muda o switch: só o estado no ar muda
+    expect(ligado()).toBe('false')
+    expect(screen.getByText(TEXTO_DOS_GESTOS.mudando)).toBeTruthy()
+    expect(interruptor().disabled).toBe(true)
+    // a republicação com o valor antigo (a de 30 s, por exemplo) não confirma nada
+    estado(m, { gestosLigados: false })
+    await esperar(ESPERA_DO_INTERRUPTOR_MS / 2)
+    expect(ligado()).toBe('false')
+    expect(screen.getByText(TEXTO_DOS_GESTOS.mudando)).toBeTruthy()
+    // o estado com o valor novo confirma
+    estado(m, { gestosLigados: true })
+    await esperar()
+    expect(ligado()).toBe('true')
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.mudando)).toBeNull()
+    expect(within(interruptor()).getByText(TEXTO_DOS_GESTOS.ligados)).toBeTruthy()
+    expect(interruptor().disabled).toBe(false)
+    // o prazo da primeira mudança não avisa depois da confirmação
+    await esperar(ESPERA_DO_INTERRUPTOR_MS)
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.semConfirmacao)).toBeNull()
+    // desligar: o mesmo caminho, com `false`
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.definirGestosLigados).toHaveBeenLastCalledWith(EP, false)
+    expect(ligado()).toBe('true')
+    estado(m, { gestosLigados: false })
+    await esperar()
+    expect(ligado()).toBe('false')
+    expect(interruptor().disabled).toBe(false)
+    // o estado muda por outro painel (sem clique aqui): o switch segue
+    estado(m, { gestosLigados: true })
+    await esperar()
+    expect(ligado()).toBe('true')
+    expect(m.reavaliar).not.toHaveBeenCalled()
+  })
+
+  test('interruptor-sem-confirmacao-avisa', async () => {
+    const m = await pronto()
+    estado(m, { gestosLigados: false })
+    await esperar()
+    fireEvent.click(interruptor())
+    await esperar(ESPERA_DO_INTERRUPTOR_MS - 1)
+    expect(screen.getByText(TEXTO_DOS_GESTOS.mudando)).toBeTruthy()
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.semConfirmacao)).toBeNull()
+    await esperar(1)
+    expect(screen.getByText(TEXTO_DOS_GESTOS.semConfirmacao)).toBeTruthy()
+    expect(TEXTO_DOS_GESTOS.semConfirmacao).toBe('O palco não confirmou a mudança.')
+    expect(ESPERA_DO_INTERRUPTOR_MS).toBe(10_000)
+    // sem travar: o switch volta a habilitar, com o valor do estado no ar
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.mudando)).toBeNull()
+    expect(interruptor().disabled).toBe(false)
+    expect(ligado()).toBe('false')
+    // a republicação com o valor antigo não apaga a frase; o estado novo que chega depois do prazo (o palco confirmou
+    // aos 12 s) a torna velha: ela some ao lado do switch já mudado (revisão, N2)
+    estado(m, { gestosLigados: false })
+    await esperar()
+    expect(screen.getByText(TEXTO_DOS_GESTOS.semConfirmacao)).toBeTruthy()
+    estado(m, { gestosLigados: true })
+    await esperar()
+    expect(ligado()).toBe('true')
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.semConfirmacao)).toBeNull()
+    // e dá para tentar de novo: o toque também apaga a frase de antes
+    estado(m, { gestosLigados: false })
+    await esperar()
+    m.definirGestosLigados.mockImplementationOnce(async () => {
+      throw new ErroDoAoVivo('estado_invalido')
+    })
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(screen.getByText(TEXTO_DOS_GESTOS.estadoInvalido)).toBeTruthy()
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.definirGestosLigados).toHaveBeenCalledTimes(3)
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.estadoInvalido)).toBeNull()
+    estado(m, { gestosLigados: true })
+    await esperar()
+    expect(ligado()).toBe('true')
+    // o prazo conta da resposta do banco: com a função ainda sem responder, "Mudando…"; o tempo-limite do cliente (15 s,
+    // VER-021) termina em `rede`, e a frase fixa devolve o switch
+    let recusar: (e: unknown) => void = () => {}
+    m.definirGestosLigados.mockImplementationOnce(() => new Promise<boolean>((_ok, falha) => (recusar = falha)))
+    fireEvent.click(interruptor())
+    await esperar(ESPERA_DO_INTERRUPTOR_MS)
+    expect(screen.getByText(TEXTO_DOS_GESTOS.mudando)).toBeTruthy()
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.semConfirmacao)).toBeNull()
+    expect(interruptor().disabled).toBe(true)
+    recusar(new ErroDoAoVivo('rede'))
+    await esperar()
+    expect(screen.getByText(TEXTO_DOS_GESTOS.naoMudou)).toBeTruthy()
+    expect(interruptor().disabled).toBe(false)
+    expect(ligado()).toBe('true')
+  })
+
+  test.each([
+    ['negado', TEXTO_DOS_GESTOS.negado],
+    ['estado_invalido', TEXTO_DOS_GESTOS.estadoInvalido],
+    ['limite', TEXTO_DOS_GESTOS.limite],
+    ['rede', TEXTO_DOS_GESTOS.naoMudou],
+    ['invalido', TEXTO_DOS_GESTOS.naoMudou],
+    ['outro', TEXTO_DOS_GESTOS.naoMudou],
+  ] as const)('interruptor-erros: %s → frase fixa', async (motivo, frase) => {
+    const m = await pronto()
+    estado(m, { gestosLigados: false })
+    await esperar()
+    m.definirGestosLigados.mockRejectedValueOnce(new ErroDoAoVivo(motivo))
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(screen.getByText(frase)).toBeTruthy()
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.mudando)).toBeNull()
+    expect(interruptor().disabled).toBe(false)
+    expect(ligado()).toBe('false')
+    // acesso negado: a guarda confere de novo (como as leituras do ao vivo)
+    expect(m.reavaliar).toHaveBeenCalledTimes(motivo === 'negado' ? 1 : 0)
+    // o prazo da espera não troca a frase do erro
+    await esperar(ESPERA_DO_INTERRUPTOR_MS)
+    expect(screen.getByText(frase)).toBeTruthy()
+    expect(screen.queryByText(TEXTO_DOS_GESTOS.semConfirmacao)).toBeNull()
+  })
+
+  test('interruptor-erros: as frases são fixas e o texto do servidor nunca aparece', async () => {
+    expect(TEXTO_DOS_GESTOS).toMatchObject({
+      interruptor: 'Gestos',
+      ligados: 'ligados',
+      desligados: 'desligados',
+      mudando: 'Mudando…',
+      semConfirmacao: 'O palco não confirmou a mudança.',
+      negado: 'Sem permissão para mudar os gestos.',
+      estadoInvalido: 'Só o episódio no ar ou em teste muda os gestos.',
+      limite: 'Muitas mudanças seguidas; espere um pouco para ligar de novo (desligar sempre funciona).',
+      ultimoGesto: 'Último gesto',
+      gestoSemAcao: 'gesto sem ação no mapa',
+    })
+    const m = await pronto()
+    estado(m, { gestosLigados: false })
+    await esperar()
+    const doServidor = '<b>P0001</b> new row violates policy for table episodios'
+    m.definirGestosLigados.mockRejectedValueOnce(new Error(doServidor))
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(screen.getByText(TEXTO_DOS_GESTOS.naoMudou)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('P0001')
+    expect(document.body.innerHTML).not.toContain('<b>P0001')
+  })
+
+  test('interruptor-desabilitado', async () => {
+    // sem estado no ar: desabilitado (o valor é desconhecido)
+    const m = await pronto()
+    expect(interruptor().disabled).toBe(true)
+    expect(ligado()).toBe('false')
+    estado(m, { gestosLigados: false })
+    await esperar()
+    expect(interruptor().disabled).toBe(false)
+    // desligados e canal fora de `conectado` (o `:controle` ou o `:estado`): ligar fica desabilitado
+    act(() => m.canal.definirEstado(controle(), 'reconectando'))
+    await esperar()
+    expect(interruptor().disabled).toBe(true)
+    act(() => m.canal.definirEstado(controle(), 'conectado'))
+    await esperar()
+    expect(interruptor().disabled).toBe(false)
+    act(() => m.canal.definirEstado(estadoT(), 'reconectando'))
+    await esperar()
+    expect(interruptor().disabled).toBe(true)
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.definirGestosLigados).not.toHaveBeenCalled()
+    cleanup()
+    // sem episódio: nenhum interruptor
+    const n = montar({ ativo: null })
+    await esperar()
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(n.definirGestosLigados).not.toHaveBeenCalled()
+  })
+
+  test('interruptor-desliga-sem-canal', async () => {
+    // VER-064 (revisão, I1): desligar é a proteção contra o gesto acidental e vai por HTTP; o banco nunca o nega (I10)
+    const m = await pronto()
+    estado(m, { gestosLigados: true })
+    await esperar()
+    for (const topico of [controle(), estadoT()]) {
+      act(() => m.canal.definirEstado(topico, 'reconectando'))
+      await esperar()
+      expect(screen.getByText(TEXTO_DO_CONTROLE.reconectando)).toBeTruthy()
+      // os comandos por toque seguem desabilitados; só o desligar fica
+      expect(botao('✂️ CLIPE').disabled).toBe(true)
+      expect(ligado()).toBe('true')
+      expect(interruptor().disabled).toBe(false)
+      act(() => m.canal.definirEstado(topico, 'conectado'))
+      await esperar()
+    }
+    act(() => m.canal.definirEstado(controle(), 'negado'))
+    await esperar()
+    expect(interruptor().disabled).toBe(false)
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.definirGestosLigados).toHaveBeenCalledTimes(1)
+    expect(m.definirGestosLigados).toHaveBeenCalledWith(EP, false)
+    expect(screen.getByText(TEXTO_DOS_GESTOS.mudando)).toBeTruthy()
+    expect(interruptor().disabled).toBe(true) // enquanto muda
+    // sem canal, a confirmação não chega: o prazo devolve o switch (ainda ligados no último estado conhecido), sem travar
+    await esperar(ESPERA_DO_INTERRUPTOR_MS)
+    expect(screen.getByText(TEXTO_DOS_GESTOS.semConfirmacao)).toBeTruthy()
+    expect(ligado()).toBe('true')
+    expect(interruptor().disabled).toBe(false)
+    // com os gestos desligados no estado e o canal fora (o `negado` acima reabre em `REABRIR_CANAIS_MS`, dentro do
+    // prazo; aqui o `:controle` volta a `reconectando`): ligar de novo pede o canal
+    estado(m, { gestosLigados: false })
+    act(() => m.canal.definirEstado(controle(), 'reconectando'))
+    await esperar()
+    expect(screen.getByText(TEXTO_DO_CONTROLE.reconectando)).toBeTruthy()
+    expect(ligado()).toBe('false')
+    expect(interruptor().disabled).toBe(true)
+    fireEvent.click(interruptor())
+    await esperar()
+    expect(m.definirGestosLigados).toHaveBeenCalledTimes(1)
+  })
+
+  test('confirmacao-do-gesto', async () => {
+    const m = await pronto()
+    const doGesto = (o: Record<string, unknown>) => ({ comandoId: GESTO, acao: 'clipe', resultado: 'pendente', motivo: null, origem: 'gesto', gesto: 'ILoveYou', ...o })
+    estado(m, { ultimo: doGesto({}) })
+    await esperar()
+    expect(ultimoGesto()).toBe('Último gesto: 🤟 Clipe …')
+    estado(m, { ultimo: doGesto({ resultado: 'ok' }) })
+    await esperar()
+    expect(ultimoGesto()).toBe('Último gesto: 🤟 Clipe ✓')
+    estado(m, { ultimo: doGesto({ acao: 'nenhuma', resultado: 'recusado', motivo: 'gesto_sem_acao', gesto: 'Victory' }) })
+    await esperar()
+    expect(ultimoGesto()).toBe('Último gesto: ✌️ gesto sem ação no mapa')
+    // recusa ou falha do palco: a frase fixa do motivo, com o emoji
+    estado(m, { ultimo: doGesto({ acao: 'cena', resultado: 'recusado', motivo: 'cena_inexistente_no_obs', gesto: 'Thumb_Up' }) })
+    await esperar()
+    expect(ultimoGesto()).toBe('Último gesto: 👍 Cena não existe no OBS')
+    estado(m, { ultimo: doGesto({ acao: 'marcador', resultado: 'falhou', motivo: null, gesto: 'Closed_Fist' }) })
+    await esperar()
+    expect(ultimoGesto()).toBe('Último gesto: ✊ O palco não conseguiu executar o comando.')
+    // o toque continua com o "Último" de antes (sem emoji de gesto)
+    estado(m, { ultimo: { comandoId: GESTO, acao: 'clipe', resultado: 'ok', motivo: null, origem: 'toque', gesto: null } })
+    await esperar()
+    expect(ultimoGesto()).toBeNull()
+    expect(screen.getByText('✂️ Clipe ✓')).toBeTruthy()
+  })
+
+  test('alvo-de-toque', async () => {
+    const m = await pronto()
+    estado(m, { gestosLigados: false })
+    await esperar()
+    // a classe que garante 44 px (a mesma dos outros botões dos comandos) e a pílula do interruptor
+    expect(interruptor().classList.contains('botao-grande')).toBe(true)
+    expect(interruptor().classList.contains('interruptor-dos-gestos__botao')).toBe(true)
+    expect(interruptor().getAttribute('type')).toBe('button')
+    // acima dos avisos (D7)
+    const avisos = screen.getByRole('region', { name: 'Avisos' })
+    expect(interruptor().compareDocumentPosition(avisos) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })

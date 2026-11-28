@@ -7,6 +7,7 @@ import { RELEITURA_MINIMA_MS } from '../../domains/aovivo/palco'
 import type { RepositorioDoPalco } from '../../domains/aovivo/portas'
 import type { ObsWebsocket } from '../../domains/obs/portas'
 import { criarObsNoNavegador } from '../../shared/infra/obsNavegador'
+import { REABRIR_CANAIS_MS } from '../canais'
 import { criarFalsos, criarFalsosDeDispositivo } from '../servicosFalsos'
 import { ObsPalco } from './ObsPalco'
 import { EVENTOS_DE_SAIDA } from '../../shared/infra/obsNavegador'
@@ -165,7 +166,9 @@ function montar(
   const estado = (id = EP) => `episodio:${id}:estado`
   /** Quantos canais já foram criados para o tópico (reabrir o `:controle` cria outro). */
   const criados = (topico: string) => d.canal.realtime.criados.filter((c) => c.topico === topico).length
-  return { d, r, arm, ws, episodioAtivo, controle, estado, criados }
+  /** O tópico de gestos da sessão do palco (PLA-006, D2; desde a Tarefa 7 da E5): aberto com o episódio, como os outros dois. */
+  const gestos = () => `gestos:${EU}`
+  return { d, r, arm, ws, episodioAtivo, controle, estado, criados, gestos }
 }
 
 /** Presença do `:controle` (membros) que os testes de comando simulam: o palco só aceita comando de quem está nela (VER-046, I4). */
@@ -205,7 +208,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     instalarObs()
     const m = montar({ episodio })
     await esperar()
-    expect(m.d.canal.abertos()).toEqual(episodio === null ? ['estudio'] : ['estudio', m.controle(), m.estado()])
+    expect(m.d.canal.abertos()).toEqual(episodio === null ? ['estudio'] : ['estudio', m.controle(), m.estado(), m.gestos()])
     await esperar(60_000)
     expect(m.r.container.textContent).toBe('')
     expect(m.r.container.querySelector('input, form, .selo-do-palco, .aviso-no-ar')).toBeNull()
@@ -489,7 +492,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     expect(m.episodioAtivo).toHaveBeenCalledTimes(2)
     expect(estados().length).toBeGreaterThan(antes)
     expect(lerEstadoNoAr(estados().at(-1)?.payload)).not.toBeNull()
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado()]) // o mesmo episódio: nada reaberto
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()]) // o mesmo episódio: nada reaberto
   })
 
   test('palco-reconecta: o `:controle` de volta a conectado republica o estado', async () => {
@@ -579,7 +582,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     m.d.definirCarga(carga(EP2, 'Episódio dois'))
     act(() => m.d.canal.entregar('estudio', 'episodio_ativo_mudou', { remetente: MEMBRO }))
     await esperar()
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(EP2), m.estado(EP2)])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(EP2), m.estado(EP2), m.gestos()])
     expect(vi.getTimerCount()).toBe(timers)
   })
 
@@ -605,7 +608,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     instalarObs()
     const m = montar({ strict: true })
     await esperar()
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado()])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()])
   })
 
   test('palco-canal-fechado durante a consulta do episódio: o `:controle` não reabre sozinho', async () => {
@@ -626,7 +629,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     await esperar(1000)
     expect(m.d.canal.abertos()).toEqual([])
     await esperar(4000)
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado()])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()])
   })
 
   test.each([
@@ -652,7 +655,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     const obs = instalarObs({ nivel: 4, status: { replaybuffer: true } })
     const m = montar()
     await esperar()
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(EP), m.estado(EP)])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(EP), m.estado(EP), m.gestos()])
     // um clipe esperando os 5 s não é salvo depois da troca (executor.parar(), VER-039 N5)
     comando(m, { acao: 'clipe' })
     await esperar()
@@ -660,7 +663,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     m.d.definirCarga(carga(EP2, 'Episódio dois'))
     act(() => m.d.canal.entregar('estudio', 'episodio_ativo_mudou', { remetente: MEMBRO }))
     await esperar()
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(EP2), m.estado(EP2)])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(EP2), m.estado(EP2), m.gestos()])
     await esperar(6000)
     expect(obs.chamadas).not.toContain('saveReplayBuffer')
     // comandos do tópico antigo não chegam; os do novo, sim
@@ -692,7 +695,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     await esperar(4999)
     expect(m.d.canal.abertos()).toEqual([])
     await esperar(1)
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado()])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()])
     expect(screen.queryByText(TEXTO_DO_DISPOSITIVO.revogado)).toBeNull()
     expect(m.r.container.textContent).toBe('')
   })
@@ -926,7 +929,7 @@ describe('/obs/palco: revisão final da E3 (VER-046)', () => {
     act(() => m.d.canal.entregar('estudio', 'episodio_ativo_mudou', { remetente: MEMBRO }))
     await esperar()
     expect(carregar).toHaveBeenCalledTimes(2)
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado()])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()])
   })
 
   test('cena atual do OBS no estado; troca à mão aparece (A1, D9)', async () => {
@@ -1016,7 +1019,7 @@ describe('/obs/palco: estado num tópico próprio (VER-047)', () => {
     instalarObs()
     const m = montar()
     await esperar()
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado()])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()])
     comando(m, { acao: 'aviso', avisoId: AVISO })
     await esperar()
     expect(m.r.container.querySelector('.aviso-no-ar')).not.toBeNull()
@@ -1051,7 +1054,7 @@ describe('/obs/palco: estado num tópico próprio (VER-047)', () => {
     m.d.definirCarga(carga(EP2, 'Episódio dois'))
     act(() => m.d.canal.entregar('estudio', 'episodio_ativo_mudou', { remetente: MEMBRO }))
     await esperar()
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(EP2), m.estado(EP2)])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(EP2), m.estado(EP2), m.gestos()])
     expect(m.d.canal.realtime.contar('removeChannel', m.controle(EP))).toBe(1)
     expect(m.d.canal.realtime.contar('removeChannel', m.estado(EP))).toBe(1)
     expect(ultimoEstado(m, EP2)).toMatchObject({ episodioId: EP2 })
@@ -1079,9 +1082,162 @@ describe('/obs/palco: estado num tópico próprio (VER-047)', () => {
     await esperar()
     expect(m.d.canal.abertos()).toEqual([])
     await esperar(5000)
-    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado()])
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()])
     expect(m.criados(m.controle())).toBe(2)
     expect(m.criados(m.estado())).toBe(2)
     expect(m.r.container.textContent).toBe('')
+  })
+})
+
+/*
+ * E5, Tarefa 7 (PLA-006, D2, D4, D6): a rota do palco abre o tópico de gestos da própria sessão (`gestosDoPalco()`) com
+ * os outros dois do episódio; o gesto do banco passa pelo palco (mapa → executor → estado com a origem) e a releitura das
+ * listas traz também o mapa. A perda só do tópico de gestos não derruba o toque: ele é reaberto sozinho.
+ */
+describe('/obs/palco: tópico de gestos (E5, Tarefa 7)', () => {
+  const CAMERA = 'd0000000-0000-4000-8000-0000000000c1'
+  const SESSAO_DA_CAMERA = 'b0000000-0000-4000-8000-0000000000c1'
+  const CENA_NOVA = 'c0000000-0000-4000-8000-00000000000b'
+  const comGestos = (o: Partial<Carga> = {}): Carga => {
+    const base = carga(EP, 'Ensaio geral')
+    return { ...base, episodio: { ...base.episodio, gestosLigados: true }, mapa: [{ gesto: 'Victory', acao: 'cena', cenaId: CENA, somId: null }], ...o }
+  }
+  /** O gesto como o banco o publica (`realtime.send` em `enviar_gesto`): o payload montado no servidor. */
+  const gesto = (m: ReturnType<typeof montar>, nome = 'Victory', id = novoId()) => {
+    act(() => m.d.canal.entregar(m.gestos(), 'gesto', { tipo: 'gesto', gesto_id: id, gesto: nome, dispositivo: CAMERA, remetente: SESSAO_DA_CAMERA }))
+    return id
+  }
+
+  test('palco-abre-o-topico-de-gestos', async () => {
+    instalarObs()
+    const m = montar({ carga: comGestos() })
+    await esperar()
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()])
+    expect(m.gestos()).toBe(`gestos:${EU}`)
+    // só recebe: nada é enviado nem marcado no tópico de gestos
+    expect(m.d.canal.enviados(m.gestos())).toEqual([])
+    expect(m.d.canal.presencas(m.gestos())).toEqual([])
+    // o estado já sai com o interruptor da carga (relido no banco depois de assinar)
+    expect(ultimoEstado(m)?.gestosLigados).toBe(true)
+    cleanup()
+    // sem episódio: nenhum tópico de gestos
+    const n = montar({ episodio: null })
+    await esperar()
+    expect(n.d.canal.abertos()).toEqual(['estudio'])
+    // o episódio acaba: o tópico de gestos fecha junto com os outros dois
+    n.d.definirEpisodioAtivo({ id: EP, modo: 'teste' })
+    n.d.definirCarga(comGestos())
+    act(() => n.d.canal.entregar('estudio', 'episodio_ativo_mudou', { remetente: MEMBRO }))
+    await esperar()
+    expect(n.d.canal.abertos()).toEqual(['estudio', n.controle(), n.estado(), n.gestos()])
+    n.d.definirEpisodioAtivo(null)
+    act(() => n.d.canal.entregar('estudio', 'episodio_ativo_mudou', { remetente: MEMBRO }))
+    await esperar()
+    expect(n.d.canal.abertos()).toEqual(['estudio'])
+  })
+
+  test('palco-gesto-ate-o-estado', async () => {
+    const obs = instalarObs()
+    const m = montar({ carga: comGestos() })
+    await esperar()
+    const id = gesto(m)
+    await esperar()
+    // o executor trocou a cena pela linha do mapa
+    expect(obs.chamadas).toContain('setCurrentScene:Abertura')
+    // o estado no ar leva a origem e o gesto
+    expect(ultimoEstado(m)?.ultimo).toEqual({ comandoId: id, acao: 'cena', resultado: 'ok', motivo: null, origem: 'gesto', gesto: 'Victory' })
+    expect(lerEstadoNoAr(ultimoEstado(m))).not.toBeNull()
+    // o registro leva o dispositivo que o servidor pôs no payload (nunca o remetente)
+    expect(m.d.chamadas.registros).toEqual([expect.objectContaining({ origem: 'gesto', dispositivoId: CAMERA, acao: 'cena', cenaId: CENA })])
+    expect(m.d.chamadas.registros[0]).not.toHaveProperty('membroId')
+    // um comando forjado no tópico de gestos não vira nada
+    act(() => m.d.canal.entregar(m.gestos(), 'comando', { id: novoId(), acao: 'clipe', remetente: MEMBRO }))
+    await esperar()
+    expect(obs.chamadas).not.toContain('saveReplayBuffer')
+    expect(m.d.chamadas.registros).toHaveLength(1)
+    cleanup()
+    // gesto sem linha no mapa (o palco mede o intervalo pelo relógio de verdade: outra montagem): recusado com
+    // `gesto_sem_acao`, nada executado nem registrado
+    const outro = instalarObs()
+    const n = montar({ carga: comGestos() })
+    await esperar()
+    const semAcao = gesto(n, 'ILoveYou')
+    await esperar()
+    expect(ultimoEstado(n)?.ultimo).toEqual({ comandoId: semAcao, acao: 'nenhuma', resultado: 'recusado', motivo: 'gesto_sem_acao', origem: 'gesto', gesto: 'ILoveYou' })
+    expect(outro.chamadas.filter((c) => c.startsWith('setCurrentScene'))).toEqual([])
+    expect(n.d.chamadas.registros).toEqual([])
+  })
+
+  test('palco-gesto-ate-o-estado: o aviso `gestos_mudaram` faz o palco reler o interruptor no banco', async () => {
+    const obs = instalarObs()
+    const m = montar({ carga: comGestos() })
+    await esperar()
+    expect(ultimoEstado(m)?.gestosLigados).toBe(true)
+    // a leitura do fim da janela (pedida pela volta do tópico a `conectado`) já passou
+    await esperar(RELEITURA_MINIMA_MS)
+    // desligado no banco por um membro: sem o aviso, o palco não relê
+    m.d.definirCarga({ ...comGestos(), episodio: { ...comGestos().episodio, gestosLigados: false } })
+    await esperar(RELEITURA_MINIMA_MS * 2)
+    expect(ultimoEstado(m)?.gestosLigados).toBe(true)
+    // o aviso não leva valor: o palco relê no banco (no fim da janela de `RELEITURA_MINIMA_MS`) e republica
+    act(() => m.d.canal.entregar(m.gestos(), 'gestos_mudaram', { tipo: 'gestos_mudaram', remetente: MEMBRO }))
+    await esperar(RELEITURA_MINIMA_MS)
+    expect(ultimoEstado(m)?.gestosLigados).toBe(false)
+    // com os gestos desligados, o gesto que ainda chegar é ignorado
+    gesto(m)
+    await esperar()
+    expect(obs.chamadas).not.toContain('setCurrentScene:Abertura')
+  })
+
+  test('palco-gesto-ate-o-estado: a releitura das listas traz o mapa novo (`recarregarDados` com o mapa)', async () => {
+    const obs = instalarObs()
+    // o mapa da carga aponta para uma cena que não existe (apagada depois do início)
+    const APAGADA = 'c0000000-0000-4000-8000-0000000000ff'
+    const m = montar({ carga: comGestos({ mapa: [{ gesto: 'Victory', acao: 'cena', cenaId: APAGADA, somId: null }] }) })
+    await esperar()
+    // no banco: o mapa foi corrigido para uma cena nova (criada depois do início; no OBS, a cena "Abertura")
+    const base = comGestos()
+    m.d.definirCarga({
+      ...base,
+      cenas: [...base.cenas, { id: CENA_NOVA, nomeExibicao: 'Close', nomeObs: 'Abertura', ordem: 1 }],
+      mapa: [{ gesto: 'Victory', acao: 'cena', cenaId: CENA_NOVA, somId: null }],
+    })
+    gesto(m)
+    await esperar()
+    // a recusa por cena desconhecida fez o palco reler pela rota; o comando refeito com o mapa novo foi executado (com o
+    // mapa antigo, a cena apagada continuaria recusada)
+    expect(obs.chamadas).toContain('setCurrentScene:Abertura')
+    expect(ultimoEstado(m)?.ultimo).toMatchObject({ acao: 'cena', resultado: 'ok', origem: 'gesto' })
+    expect(m.d.chamadas.registros).toEqual([expect.objectContaining({ cenaId: CENA_NOVA, origem: 'gesto', dispositivoId: CAMERA })])
+  })
+
+  test.each(['fechado', 'negado'] as const)('palco-gestos-%s-nao-derruba-o-toque: o tópico de gestos reabre sozinho', async (estado) => {
+    const obs = instalarObs()
+    const m = montar({ carga: comGestos() })
+    await esperar()
+    act(() => m.d.canal.definirEstado(m.gestos(), estado))
+    await esperar()
+    // o `:controle` e o `:estado` seguem abertos: o toque continua
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado()])
+    comando(m, { acao: 'cena', cenaId: CENA })
+    await esperar()
+    expect(obs.chamadas).toContain('setCurrentScene:Abertura')
+    // o tópico de gestos volta em 5 s, só ele
+    await esperar(REABRIR_CANAIS_MS)
+    expect(m.d.canal.abertos()).toEqual(['estudio', m.controle(), m.estado(), m.gestos()])
+    expect(m.criados(m.gestos())).toBe(2)
+    expect(m.criados(m.controle())).toBe(1)
+    // e entrega gesto de novo
+    obs.chamadas.length = 0
+    const id = gesto(m)
+    await esperar()
+    expect(ultimoEstado(m)?.ultimo).toMatchObject({ comandoId: id, origem: 'gesto', resultado: 'ok' })
+    // desmontar com a reabertura agendada não deixa timer nem canal
+    act(() => m.d.canal.definirEstado(m.gestos(), estado))
+    await esperar()
+    m.r.unmount()
+    await esperar()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(m.d.canal.abertos()).toEqual([])
   })
 })

@@ -88,6 +88,11 @@ export interface Dispositivo {
   usuarioAnonimoId: string | null
   pareadoEm: string | null
   revogadoEm: string | null
+  /**
+   * Onde a câmera reconhece os gestos (`dispositivos.reconhecer_no`, desde a E5: PLA-006, D5): nulo no banco = `celular`
+   * (o padrão do app). Só vale na câmera; nos outros tipos a coluna é nula e o valor aqui é `celular`, sem uso.
+   */
+  reconhecerNo: 'celular' | 'computador'
 }
 
 /**

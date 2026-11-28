@@ -537,3 +537,45 @@ html.obs-camera { color-scheme: light; }
 /* Aba Ao vivo, vídeo (E4, Tarefa 6; D13 do PLA-005): a situação do vídeo da presença abaixo do selo "Conectado" da câmera e
    do `obs_camera`. Quebra em linhas dentro da célula (a tabela rola dentro do `.tabela-rolavel`); nada estoura em 320 px. */
 .situacao-do-video { display: block; min-width: 12ch; max-width: 28ch; margin-top: 4px; font-size: 15px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+
+/* Gestos (E5, Tarefa 7; PLA-006, D6, D7, D12). Interruptor: pílula com os tokens (claro e escuro pelos mesmos `--ink`,
+   `--card` e `--cyan`), alvo de 44 px pelo `.botao-grande`, sem depender de `hover`; o estado vem de `aria-checked` (o
+   valor do estado no ar). Último gesto em destaque leve. Na lista, a situação dos gestos e o seletor "Reconhecer gestos"
+   quebram em linhas dentro da célula (a tabela rola no `.tabela-rolavel`); nada estoura em 320 px. */
+.interruptor-dos-gestos { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; }
+.interruptor-dos-gestos > .mensagem { flex: 1 1 100%; }
+.interruptor-dos-gestos__rotulo { font: 400 22px/1.2 var(--font-display); }
+.interruptor-dos-gestos__botao {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 16px 6px 8px;
+  color: var(--ink);
+  font: 800 17px/1.2 var(--font-body);
+  background: var(--card);
+  border: var(--border);
+  border-radius: 999px;
+  box-shadow: 3px 3px 0 var(--ink);
+  cursor: pointer;
+}
+.interruptor-dos-gestos__botao:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.interruptor-dos-gestos__botao:disabled { color: var(--gray); cursor: not-allowed; border-style: dashed; box-shadow: none; transform: none; } /* sem `opacity`: o texto continua legível */
+.interruptor-dos-gestos__trilho { position: relative; flex: 0 0 auto; width: 46px; height: 26px; background: var(--sand-soft); border: var(--border); border-radius: 999px; }
+.interruptor-dos-gestos__trilho::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: var(--ink);
+  border-radius: 999px;
+  transition: transform 0.12s;
+}
+.interruptor-dos-gestos__botao[aria-checked="true"] .interruptor-dos-gestos__trilho { background: var(--cyan); }
+.interruptor-dos-gestos__botao[aria-checked="true"] .interruptor-dos-gestos__trilho::after { transform: translateX(20px); }
+.interruptor-dos-gestos__valor { min-width: 0; overflow-wrap: anywhere; }
+.ultimo-gesto strong { overflow-wrap: anywhere; }
+.situacao-dos-gestos { display: block; min-width: 12ch; max-width: 28ch; margin-top: 4px; font-size: 15px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.reconhecer-gestos { display: grid; gap: 4px; min-width: 14ch; margin-bottom: 8px; font-size: 15px; font-weight: 700; }
+.reconhecer-gestos select { min-height: 44px; max-width: 100%; font: inherit; }

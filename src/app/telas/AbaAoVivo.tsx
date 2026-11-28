@@ -5,6 +5,7 @@ import type { Dispositivo, TipoDeDispositivo } from '../../domains/acesso/dispos
 import type { Papel } from '../../domains/acesso/papeis'
 import type { UsuarioDaSessao } from '../../domains/acesso/sessao'
 import type { MensagemDoEstudio, PresencaNoEstudio, SituacaoDoObs } from '../../domains/aovivo/mensagens'
+import type { EstadoDosGestos, SituacaoDosGestos } from '../../domains/captura/gestos'
 import type { EstadoDoVideo, SituacaoDoVideo } from '../../domains/captura/sinais'
 import { ErroDoAoVivo } from '../../domains/aovivo/portas'
 import type { CanalDoEstudio, EstadoDoCanal, FabricaDeCanais, RepositorioDoAoVivo, RespostaDoEnvio } from '../../domains/aovivo/portas'
@@ -48,7 +49,37 @@ export const TEXTO_DA_ABA_AO_VIVO = Object.freeze({
   outraCamera: 'A câmera do OBS está ligada a outra câmera. Revogue a câmera do OBS e gere um link novo.',
   /** `23505` de `dispositivos_um_obs_camera_ativo` numa corrida (PLA-005, D2): frase defensiva. */
   obsCameraDuplicada: 'Já existe uma câmera do OBS ativa. Revogue-a antes.',
+  /** Onde a câmera reconhece os gestos (PLA-006, D5): o seletor de cada câmera e as respostas. */
+  reconhecerGestos: 'Reconhecer gestos',
+  noCelular: 'no celular',
+  noComputador: 'no computador',
+  reconhecimentoMudou: 'Onde reconhecer os gestos mudou.',
+  reconhecimentoSemAviso: 'Mudou no banco, mas o aviso pelo canal não saiu; a câmera relê ao reconectar.',
+  naoMudouReconhecimento: 'Não foi possível mudar onde os gestos são reconhecidos. Tente de novo.',
 } as const)
+
+/**
+ * Frases curtas da situação dos gestos na lista e no checklist (PLA-006, D12): fixas, nenhuma vem da presença (os números
+ * de quadros não aparecem). `sugestao` acompanha `lento` e `sem_suporte` no celular (DES-001 §4.2: o computador é a saída).
+ */
+export const TEXTO_DA_SITUACAO_DOS_GESTOS = Object.freeze({
+  desligados: 'desligados',
+  outro_aparelho: 'no outro aparelho',
+  aguardando_video: 'aguardando o vídeo',
+  carregando: 'carregando o reconhecedor',
+  reconhecendo: 'reconhecendo',
+  lento: 'lento neste aparelho',
+  sem_suporte: 'sem suporte neste aparelho',
+  falhou: 'o reconhecedor falhou',
+  rotulo: 'Gestos',
+  sugestao: 'reconheça no computador',
+} satisfies Record<EstadoDosGestos, string> & Record<string, string>)
+
+/** A frase da situação dos gestos de um aparelho: no celular, `lento` e `sem_suporte` levam a sugestão do computador. */
+export function fraseDosGestos(lado: LadoDoVideo, estado: EstadoDosGestos): string {
+  const frase = TEXTO_DA_SITUACAO_DOS_GESTOS[estado]
+  return lado === 'camera' && (estado === 'lento' || estado === 'sem_suporte') ? `${frase} · ${TEXTO_DA_SITUACAO_DOS_GESTOS.sugestao}` : frase
+}
 
 /**
  * Frases curtas da situação do vídeo na lista de dispositivos (PLA-005 D13): fixas, nenhuma vem da presença; a bateria
@@ -164,6 +195,12 @@ export const TEXTO_DO_CHECKLIST = Object.freeze({
   telaDesconhecida: 'Tela do celular: situação desconhecida',
   /** Sem a trava de tela: as instruções do DES-001 §10.4, item 3 (as mesmas do `/camera`, `TEXTO_SEM_TRAVA`, VER-056). */
   telaSemTrava: `Tela do celular pode apagar. ${TEXTO_SEM_TRAVA.iphone} ${TEXTO_SEM_TRAVA.android}`,
+  // Gestos (PLA-006, D7, D12, desde a E5): só com episódio ativo; o valor do estado no ar e, ligado, o aparelho que reconhece
+  gestosDesconhecidos: 'Gestos: situação desconhecida',
+  gestosDesligados: 'Gestos desligados',
+  gestosLigados: (frase: string): string => `Gestos ligados: ${frase}`,
+  gestosSemAparelho: 'Gestos ligados: o aparelho que reconhece não está conectado',
+  gestosSemSituacao: 'Gestos ligados: situação do aparelho que reconhece desconhecida',
   pronto: 'pronto',
   pendente: 'pendente',
 })
@@ -335,6 +372,23 @@ export function itensDoVideo(vinculo: ObsCameraDaAba, camera: LadoNaPresenca, ob
   return [video, tela]
 }
 
+/** O aparelho que reconhece na presença: `undefined` = fora (ou revogado, ou sem câmera); `null` = presente sem `gestos`. */
+export type GestosNaPresenca = SituacaoDosGestos | null | undefined
+
+/**
+ * O item "Gestos" do checklist (PLA-006, D7, D12; só com episódio ativo): sem estado no ar → desconhecido; desligados →
+ * pronto (é uma escolha; o toque continua); ligados → a situação do aparelho que reconhece (o celular, ou o `obs_camera`
+ * desta câmera com `reconhecer_no = computador`): pronto só `reconhecendo`.
+ */
+export function itemDosGestos(gestosLigados: boolean | null, lado: LadoDoVideo, aparelho: GestosNaPresenca): ItemDoChecklist {
+  const T = TEXTO_DO_CHECKLIST
+  if (gestosLigados === null) return { texto: T.gestosDesconhecidos, situacao: 'pendente' }
+  if (!gestosLigados) return { texto: T.gestosDesligados, situacao: 'pronto' }
+  if (aparelho === undefined) return { texto: T.gestosSemAparelho, situacao: 'pendente' }
+  if (aparelho === null) return { texto: T.gestosSemSituacao, situacao: 'pendente' }
+  return { texto: T.gestosLigados(fraseDosGestos(lado, aparelho.estado)), situacao: aparelho.estado === 'reconhecendo' ? 'pronto' : 'pendente' }
+}
+
 function pedeReavaliacao(erro: unknown): boolean {
   return erro instanceof ErroDoAoVivo && (erro.motivo === 'negado' || erro.motivo === 'sessao_expirada')
 }
@@ -380,6 +434,11 @@ function minutosESegundos(ms: number): string {
  * lugar a "Vídeo da câmera no OBS" e "Tela do celular ligada" (`itensDoVideo`). O "Link da câmera do OBS" reaproveita
  * só o `obs_camera` desta câmera (`obsCameraDaAba`): com o ativo ligado a outra câmera, nada é gerado e a aba pede para
  * revogá-lo (a linha dele ganha "Revogar" mesmo nunca pareada); o `23505` de uma corrida vira a frase defensiva da D2.
+ *
+ * Parte 4 (PLA-006, Tarefa 7; D5, D7, D12): na lista, cada câmera não revogada ganha o seletor "Reconhecer gestos" (no
+ * celular, o padrão, ou no computador: `definir_reconhecimento` e depois `dispositivo_mudou` em `estudio`), e a câmera e o
+ * `obs_camera` conectados mostram a situação dos gestos da presença (frases fixas, `TEXTO_DA_SITUACAO_DOS_GESTOS`); com
+ * episódio, o checklist ganha o item "Gestos" (`itemDosGestos`), e os Comandos trazem o interruptor (o `PainelDeComandos`).
  */
 export function AbaAoVivo({
   repo,
@@ -426,6 +485,8 @@ export function AbaAoVivo({
   const av = useAoVivo({ repo, preparacao, canais, usuario, papel, reavaliar, aoVoltarAVer, estudio: { estudio, estado: estadoDoEstudio }, aoPerderCanal })
   /** Uma ação no episódio em curso (do clique até a nova consulta terminar): os comandos ficam desabilitados (rodada 1, I1). */
   const [episodioOcupado, setEpisodioOcupado] = useState(false)
+  /** Onde reconhecer, pedido e ainda sem resposta (câmera → local): o seletor mostra o pedido e fica desabilitado. */
+  const [reconhecimentoPedido, setReconhecimentoPedido] = useState<{ cameraId: string; local: 'celular' | 'computador' } | null>(null)
   const prefixo = useId()
 
   const montada = useRef(true)
@@ -605,6 +666,30 @@ export function AbaAoVivo({
     }
   }
 
+  /**
+   * Onde a câmera reconhece os gestos (PLA-006, D5): `definir_reconhecimento` primeiro e, aceito, `dispositivo_mudou` com o
+   * id da câmera em `estudio` (a câmera e o `obs_camera` releem a situação); depois a lista é relida (o seletor mostra o
+   * que o banco gravou). Erro → frase fixa, nenhum aviso, o seletor volta ao valor da lista; `negado` → `reavaliar()`.
+   */
+  async function mudarReconhecimento(d: Dispositivo, local: 'celular' | 'computador'): Promise<void> {
+    setReconhecimentoPedido({ cameraId: d.id, local })
+    setAviso(null)
+    try {
+      await repo.definirReconhecimento(d.id, local)
+    } catch (erro) {
+      if (!montada.current) return
+      setReconhecimentoPedido(null)
+      setAviso({ tom: 'erro', texto: TEXTO_DA_ABA_AO_VIVO.naoMudouReconhecimento })
+      if (pedeReavaliacao(erro)) reavaliarAtual.current()
+      return
+    }
+    const avisou = (await enviarNoEstudio({ evento: 'dispositivo_mudou', dispositivoId: d.id })) === 'ok'
+    await carregar()
+    if (!montada.current) return
+    setReconhecimentoPedido(null)
+    setAviso(avisou ? { tom: 'info', texto: TEXTO_DA_ABA_AO_VIVO.reconhecimentoMudou } : { tom: 'erro', texto: TEXTO_DA_ABA_AO_VIVO.reconhecimentoSemAviso })
+  }
+
   async function aoCopiar(link: string): Promise<void> {
     if (copiar === null) return
     try {
@@ -644,6 +729,19 @@ export function AbaAoVivo({
     return p !== undefined && p.tipo === d.tipo && p.video !== undefined ? p.video : null
   }
   const itensDoVideoNaAba = itensDoVideo(vinculo, videoDe(vinculo.tipo === 'sem_camera' ? null : existente(lista, 'camera')), videoDe(vinculo.tipo === 'reaproveitar' ? vinculo.obs : null))
+  /** A situação dos gestos de um dispositivo na presença (PLA-006, D12), com a mesma regra de `videoDe`. */
+  const gestosDe = (d: Dispositivo | null): GestosNaPresenca => {
+    if (d === null || d.revogadoEm !== null || chaves === null || !conectados.has(d.id)) return undefined
+    const p = chaves.get(`${d.usuarioAnonimoId} ${d.id}`)
+    return p !== undefined && p.tipo === d.tipo && p.gestos !== undefined ? p.gestos : null
+  }
+  // O aparelho que reconhece (D5): a câmera da aba com `reconhecer_no = celular` (o padrão), ou o `obs_camera` dela
+  const cameraDaAba = vinculo.tipo === 'sem_camera' ? null : existente(lista, 'camera')
+  const noComputador = cameraDaAba !== null && cameraDaAba.reconhecerNo === 'computador'
+  const itensDosGestosNaAba: ItemDoChecklist[] =
+    av.episodio === null
+      ? []
+      : [itemDosGestos(av.gestosLigados, noComputador ? 'obs_camera' : 'camera', gestosDe(noComputador ? (vinculo.tipo === 'reaproveitar' ? vinculo.obs : null) : cameraDaAba))]
 
   return (
     <div className="ao-vivo">
@@ -687,6 +785,8 @@ export function AbaAoVivo({
                     {lista.map((d) => {
                       const situacao = situacaoDoDispositivo(d, conectados)
                       const video = videoDe(d)
+                      const gestos = gestosDe(d)
+                      const pedido = reconhecimentoPedido !== null && reconhecimentoPedido.cameraId === d.id ? reconhecimentoPedido.local : null
                       // o `obs_camera` de outra câmera pode ser revogado mesmo nunca pareado: é o que a frase da aba pede
                       const podeRevogar = situacao !== 'revogado' && (situacao !== 'nunca_pareado' || (vinculo.tipo === 'outra_camera' && vinculo.obs.id === d.id))
                       return (
@@ -696,8 +796,24 @@ export function AbaAoVivo({
                           <td>
                             <span className={`dispositivos__situacao dispositivos__situacao--${situacao}`}>{ROTULO_DA_SITUACAO[situacao]}</span>
                             {video != null && d.tipo !== 'obs_palco' && <span className="situacao-do-video">{frasesDoVideo(d.tipo, video)}</span>}
+                            {gestos != null && d.tipo !== 'obs_palco' && (
+                              <span className="situacao-dos-gestos">{`${TEXTO_DA_SITUACAO_DOS_GESTOS.rotulo}: ${fraseDosGestos(d.tipo, gestos.estado)}`}</span>
+                            )}
                           </td>
                           <td>
+                            {d.tipo === 'camera' && d.revogadoEm === null && (
+                              <label className="reconhecer-gestos">
+                                <span>{TEXTO_DA_ABA_AO_VIVO.reconhecerGestos}</span>
+                                <select
+                                  value={pedido ?? d.reconhecerNo}
+                                  disabled={reconhecimentoPedido !== null}
+                                  onChange={(e) => void mudarReconhecimento(d, e.currentTarget.value === 'computador' ? 'computador' : 'celular')}
+                                >
+                                  <option value="celular">{TEXTO_DA_ABA_AO_VIVO.noCelular}</option>
+                                  <option value="computador">{TEXTO_DA_ABA_AO_VIVO.noComputador}</option>
+                                </select>
+                              </label>
+                            )}
                             {!podeRevogar ? null : confirmando === d.id ? (
                               <div className="tabela__acoes">
                                 <button type="button" className="botao botao--pequeno" disabled={ocupado || gerando} onClick={() => void revogar(d)}>
@@ -785,7 +901,7 @@ export function AbaAoVivo({
         ocupado={episodioOcupado}
         definirOcupado={setEpisodioOcupado}
       />
-      <ChecklistDoAoVivo itens={itensDoChecklist(situacaoDoPalco, itensDoVideoNaAba)} />
+      <ChecklistDoAoVivo itens={[...itensDoChecklist(situacaoDoPalco, itensDoVideoNaAba), ...itensDosGestosNaAba]} />
       {av.episodio !== null && <SecaoDosComandos av={av} bloqueado={episodioOcupado} />}
     </div>
   )
@@ -1082,7 +1198,8 @@ function ChecklistDoAoVivo({ itens }: { itens: readonly ItemDoChecklist[] }): Re
  * Comandos (Tarefa 9): o `PainelDeComandos` do `/controle` com o `useAoVivo` da aba, títulos em `h3` (abaixo do
  * `h2` "Comandos"); habilitado só com `av.podeComandar` (canal `conectado` e a última consulta sem falha, rodada
  * 2) e sem ação no episódio em curso (`bloqueado`, do clique
- * até a nova consulta: um toque nessa janela iria ao `:controle` do episódio anterior; rodada 1, I1).
+ * até a nova consulta: um toque nessa janela iria ao `:controle` do episódio anterior; rodada 1, I1). Desligar os gestos
+ * vale também sem canal (E5, VER-064), mas não durante a ação no episódio (`podeDesligarGestos`).
  */
 function SecaoDosComandos({ av, bloqueado }: { av: AoVivo; bloqueado: boolean }): ReactNode {
   const prefixo = useId()
@@ -1100,6 +1217,10 @@ function SecaoDosComandos({ av, bloqueado }: { av: AoVivo; bloqueado: boolean })
         pedidoDoUltimo={av.pedidoDoUltimo}
         habilitado={av.podeComandar && !bloqueado}
         enviar={av.enviar}
+        gestosLigados={av.gestosLigados}
+        mudarGestos={av.mudarGestos}
+        mudandoGestos={av.mudandoGestos}
+        podeDesligarGestos={!bloqueado}
         nivelDoTitulo={3}
       />
     </section>

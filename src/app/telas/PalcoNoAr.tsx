@@ -8,7 +8,7 @@ import type { ExecutorObs } from '../../domains/obs/executor'
 import type { MarcadorObs, ObsNoNavegador, ObsWebsocket } from '../../domains/obs/portas'
 import { SELO_VISIVEL_MS, SITUACAO_A_CADA_MS } from '../../domains/obs/saida'
 import type { ServicosDoDispositivo } from '../servicos'
-import { REABRIR_CANAIS_MS } from '../canais'
+import { esperaDaReabertura, REABRIR_CANAIS_MS } from '../canais'
 import { acompanharEstudio } from '../useDispositivo'
 import type { DispositivoPareado } from '../useDispositivo'
 import type { GuardaDaRota } from './TelaDeDispositivo'
@@ -69,15 +69,89 @@ function portaValida(p: unknown): p is number {
 type Carga = Awaited<ReturnType<RepositorioDoPalco['carregar']>>
 
 /**
- * E5 (PLA-006, Tarefa 2): o palco ainda não abre o tópico `gestos:<uid>` (a Tarefa 7 o abre, com o adaptador da Tarefa 4);
- * até lá, um canal que nunca entrega gesto nem aviso, e os gestos ficam desligados (carga neutra).
+ * O tópico de gestos da sessão do palco (`gestos:<uid>`, PLA-006 D2; desde a Tarefa 7 da E5), reaberto sozinho por baixo
+ * de um canal que o serviço do palco vê a sessão inteira (fabricação pura da rota, como o canal comutável do vídeo):
+ * - `fechado` ou `negado` **só** deste tópico não derrubam o `:controle` nem o `:estado` (o toque continua; os gestos
+ *   falham para o lado seguro: nenhum chega); a alça morta é fechada e uma nova é aberta em 5 s, 10 s, 20 s… até 1 min
+ *   (`esperaDaReabertura`); a volta a `conectado` zera a espera e chega ao palco, que relê o interruptor (D4);
+ * - o serviço do palco recebe os gestos e os avisos de qualquer alça aberta por aqui e o estado de cada uma;
+ * - `fechar()` cancela a reabertura e fecha a alça atual (fim da sessão do episódio).
+ * Quando a conexão inteira cai, o `:controle` e o `:estado` caem juntos e a rota fecha tudo (`canalPerdido`).
  */
-const SEM_CANAL_DE_GESTOS: CanalDeGestosDoPalco = Object.freeze({
-  aoGesto: () => () => {},
-  aoAviso: () => () => {},
-  aoMudarEstado: () => () => {},
-  fechar: async () => {},
-})
+function gestosReabertos(abrir: () => CanalDeGestosDoPalco, agendar: (f: () => void, ms: number) => () => void): CanalDeGestosDoPalco {
+  const doGesto = new Set<Parameters<CanalDeGestosDoPalco['aoGesto']>[0]>()
+  const doAviso = new Set<() => void>()
+  const doEstado = new Set<(e: EstadoDoCanal) => void>()
+  let fechado = false
+  let tentativas = 0
+  let cancelarReabertura: (() => void) | null = null
+  let atual: { alca: CanalDeGestosDoPalco; soltar: (() => void)[] } | null = null
+
+  function soltarAtual(): CanalDeGestosDoPalco | null {
+    const a = atual
+    if (a === null) return null
+    atual = null
+    for (const s of a.soltar) s()
+    return a.alca
+  }
+
+  function ligar(): void {
+    if (fechado) return
+    const alca = abrir()
+    const esta = { alca, soltar: [] as (() => void)[] }
+    atual = esta
+    esta.soltar.push(
+      alca.aoGesto((g, remetente) => {
+        if (atual === esta) for (const f of [...doGesto]) f(g, remetente)
+      }),
+      alca.aoAviso(() => {
+        if (atual === esta) for (const f of [...doAviso]) f()
+      }),
+      alca.aoMudarEstado((e) => {
+        if (atual !== esta) return
+        if (e === 'conectado') tentativas = 0
+        for (const f of [...doEstado]) f(e)
+        if (e === 'fechado' || e === 'negado') {
+          void soltarAtual()?.fechar().catch(() => {})
+          const espera = esperaDaReabertura(tentativas)
+          tentativas += 1
+          cancelarReabertura = agendar(() => {
+            cancelarReabertura = null
+            ligar()
+          }, espera)
+        }
+      }),
+    )
+  }
+
+  ligar()
+  return {
+    aoGesto(f) {
+      doGesto.add(f)
+      return () => {
+        doGesto.delete(f)
+      }
+    },
+    aoAviso(f) {
+      doAviso.add(f)
+      return () => {
+        doAviso.delete(f)
+      }
+    },
+    aoMudarEstado(f) {
+      doEstado.add(f)
+      return () => {
+        doEstado.delete(f)
+      }
+    },
+    async fechar() {
+      fechado = true
+      cancelarReabertura?.()
+      cancelarReabertura = null
+      await soltarAtual()?.fechar()
+    },
+  }
+}
 
 type EstadoDoWs = 'desligado' | 'senha_errada' | 'conectando' | 'conectado' | 'sem_conexao'
 
@@ -100,8 +174,9 @@ const VISTA_INICIAL: Vista = { carga: null, modo: null, urls: {}, avisoId: null,
  *   `revogacao`, canal fechado ou negado → reavaliação);
  * - `episodioAtivo()` ao conectar (a primeira vez e a cada volta) e no aviso; com episódio: `carregar`,
  *   URLs assinadas (renovadas a cada 45 min), o `:controle` (comandos), o `:estado` (onde o palco publica o
- *   estado, VER-047), um executor e o serviço do palco; a troca de episódio para os dois (`palco.parar()` e
- *   `executor.parar()`, VER-039 N5) e fecha os dois tópicos antigos;
+ *   estado, VER-047), desde a E5 o `gestos:<uid>` da sessão (gestos e aviso do interruptor, PLA-006 D2; reaberto
+ *   sozinho, `gestosReabertos`), um executor e o serviço do palco; a troca de episódio para os dois (`palco.parar()` e
+ *   `executor.parar()`, VER-039 N5) e fecha os três tópicos antigos;
  * - a situação do OBS é relida de tempos em tempos e nos eventos de saída (presença e estado republicados
  *   quando muda); o websocket caído é percebido por `aoFechar` e reconectado no mesmo objeto;
  * - selo (tecla `s`, 5 s) e configuração do websocket (tecla `c`, 2 min) só com a saída parada e o status
@@ -229,6 +304,8 @@ export function PalcoNoAr({
       canal: CanalDoControle
       /** `:estado` (VER-047): onde o palco publica o estado no ar. */
       canalDoEstado: CanalDoEstado
+      /** `gestos:<uid da sessão>` (PLA-006, D2): os gestos e o aviso do interruptor; só recebe e reabre sozinho. */
+      canalDeGestos: CanalDeGestosDoPalco
       executor: ExecutorObs
       palco: ReturnType<typeof criarPalco>
       soltar: (() => void)[]
@@ -295,12 +372,14 @@ export function PalcoNoAr({
       const canais = servicos.canais(dispositivo.usuarioId)
       const canal = canais.controle(episodio.id)
       const canalDoEstado = canais.estado(episodio.id) // VER-047: o estado no ar num tópico próprio
+      // PLA-006, D2: o tópico de gestos é da sessão (não do episódio), mas só existe com episódio, como os outros dois
+      const canalDeGestos = gestosReabertos(() => canais.gestosDoPalco(), agendar)
       const executor = criarExecutor()
       let criada: Sessao | null = null // a releitura só é pedida depois de a sessão existir
       const palco = criarPalco({
         canal,
         canalDoEstado,
-        canalDeGestos: SEM_CANAL_DE_GESTOS,
+        canalDeGestos,
         repo: servicos.palco,
         executor,
         revogados,
@@ -310,7 +389,7 @@ export function PalcoNoAr({
         agendarRepeticao: repetir,
         recarregarDados: () => (criada === null ? Promise.resolve(null) : recarregarDados(criada)),
       })
-      const s: Sessao = { episodio, dados, canal, canalDoEstado, executor, palco, soltar: [] }
+      const s: Sessao = { episodio, dados, canal, canalDoEstado, canalDeGestos, executor, palco, soltar: [] }
       criada = s
       sessao = s
       // `:controle` e `:estado`: a volta de qualquer um a `conectado` republica; a perda de qualquer um fecha tudo
@@ -340,6 +419,7 @@ export function PalcoNoAr({
       for (const f of s.soltar) f()
       void s.canal.fechar().catch(() => {})
       void s.canalDoEstado.fechar().catch(() => {})
+      void s.canalDeGestos.fechar().catch(() => {})
       for (const el of audios.current.values()) {
         try {
           el.pause()

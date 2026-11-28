@@ -53,6 +53,16 @@ export interface AoVivo {
   enviar(c: PedidoDeComando): Promise<RespostaDoEnvio>
   /** Consulta o episódio ativo de novo agora (a aba Ao vivo, depois de mudar o episódio; Tarefa 9). */
   recarregar(): Promise<void>
+  /** O interruptor dos gestos do estado no ar deste episódio (PLA-006, D7); `null` sem estado no ar. */
+  gestosLigados: boolean | null
+  /** Uma chamada de `definir_gestos_ligados` desta tela está em curso. */
+  mudandoGestos: boolean
+  /**
+   * `definir_gestos_ligados(episodio, ligado)` (D4): resolve quando o banco aceita (a confirmação vem pelo estado no ar,
+   * que o `PainelDeComandos` espera); rejeita com o erro da porta. Sem episódio → `estado_invalido`, sem chamar o banco.
+   * `negado` ou sessão vencida → `reavaliar()` (como as leituras do ao vivo).
+   */
+  mudarGestos(ligado: boolean): Promise<void>
 }
 
 /** Sem episódio: listas vazias (nunca alteradas; cada carga troca o objeto inteiro). */
@@ -103,7 +113,10 @@ interface Carga {
  *   canal e no mesmo episódio);
  * - trocar de episódio limpa o estado no ar (o do episódio anterior não volta a aparecer);
  * - `recarregar()`: quem mudou o episódio nesta tela (a aba Ao vivo, Tarefa 9) consulta na hora, sem
- *   depender do aviso em `estudio` (que não volta à alça que o enviou, nem sai com o canal fora).
+ *   depender do aviso em `estudio` (que não volta à alça que o enviou, nem sai com o canal fora);
+ * - desde a E5 (PLA-006, D4, D7): `gestosLigados` é o do estado no ar deste episódio (nunca o do toque) e `mudarGestos`
+ *   chama `definir_gestos_ligados` para o episódio da tela, com `mudandoGestos` enquanto a chamada dura; a espera pela
+ *   confirmação (o estado no ar com o valor pedido) e as frases ficam no `PainelDeComandos`.
  */
 export function useAoVivo(d: {
   repo: RepositorioDoAoVivo
@@ -298,6 +311,29 @@ export function useAoVivo(d: {
     return resposta
   }, [])
 
+  // --- interruptor dos gestos (PLA-006, D4, D7): só a função do banco; quem confirma é o estado no ar do palco ---
+  const [mudandoGestos, setMudandoGestos] = useState(0)
+  const episodioDoInterruptor = useRef<string | null>(null)
+  useEffect(() => {
+    episodioDoInterruptor.current = episodioId
+  })
+  const mudarGestos = useCallback(
+    async (ligado: boolean): Promise<void> => {
+      const id = episodioDoInterruptor.current
+      if (id === null) throw new ErroDoAoVivo('estado_invalido')
+      setMudandoGestos((n) => n + 1)
+      try {
+        await repo.definirGestosLigados(id, ligado)
+      } catch (erro) {
+        if (vivo.current && pedeReavaliacao(erro)) reavaliar.current()
+        throw erro
+      } finally {
+        if (vivo.current) setMudandoGestos((n) => n - 1)
+      }
+    },
+    [repo],
+  )
+
   const estadoDoEpisodio = estadoNoAr !== null && estadoNoAr.episodioId === episodioId ? estadoNoAr : null
   const ultimoId = estadoDoEpisodio?.ultimo?.comandoId
   return {
@@ -313,5 +349,8 @@ export function useAoVivo(d: {
     pedidoDoUltimo: ultimoId === undefined ? null : (pedidos.get(ultimoId) ?? null),
     enviar,
     recarregar: consultar,
+    gestosLigados: estadoDoEpisodio?.gestosLigados ?? null,
+    mudandoGestos: mudandoGestos > 0,
+    mudarGestos,
   }
 }

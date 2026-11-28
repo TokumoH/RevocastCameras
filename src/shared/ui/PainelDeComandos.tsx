@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ListasDoAoVivo } from '../../domains/aovivo/comandos'
 import type { EstadoNoAr, MotivoDoResultado, PedidoDeComando } from '../../domains/aovivo/mensagens'
+import { ErroDoAoVivo } from '../../domains/aovivo/portas'
 import type { EstadoDoCanal, RespostaDoEnvio } from '../../domains/aovivo/portas'
+import { ACOES, GESTOS } from '../../domains/preparacao/gestos'
 import { Mensagem } from './Mensagem'
 
 /** Frases fixas dos comandos: a resposta do envio (D15, N3) e os motivos de recusa ou falha do palco (lista fechada, D9). */
@@ -30,6 +32,41 @@ export const TEXTO_DOS_COMANDOS = Object.freeze({
   recusado: 'O palco recusou o comando.',
   falhaNoPalco: 'O palco não conseguiu executar o comando.',
 } as const)
+
+/**
+ * Frases fixas do interruptor e da confirmação dos gestos (PLA-006, D6, D7), as mesmas no `/controle` e na aba Ao vivo.
+ * Nenhuma vem do servidor: cada motivo de erro da porta vira uma delas. `limite` diz que só o ligar espera (o banco nunca
+ * nega o desligar; D4, revisão 2, I10). `naoMudou` cobre o resto (rede, sessão vencida, resposta fora da forma).
+ */
+export const TEXTO_DOS_GESTOS = Object.freeze({
+  interruptor: 'Gestos',
+  ligados: 'ligados',
+  desligados: 'desligados',
+  mudando: 'Mudando…',
+  semConfirmacao: 'O palco não confirmou a mudança.',
+  negado: 'Sem permissão para mudar os gestos.',
+  estadoInvalido: 'Só o episódio no ar ou em teste muda os gestos.',
+  limite: 'Muitas mudanças seguidas; espere um pouco para ligar de novo (desligar sempre funciona).',
+  ultimoGesto: 'Último gesto',
+  gestoSemAcao: 'gesto sem ação no mapa',
+  naoMudou: 'A mudança dos gestos não foi enviada. Tente de novo.',
+} as const)
+
+/**
+ * Quanto a tela espera o estado no ar confirmar o valor pedido no interruptor (D7): sem a confirmação, "O palco não
+ * confirmou a mudança." e o switch volta a habilitar, com o valor do estado no ar. Conta a partir da resposta do banco;
+ * antes dela, a chamada tem o tempo-limite de 15 s do cliente (VER-021), que termina em erro (`rede`) e na frase fixa.
+ */
+export const ESPERA_DO_INTERRUPTOR_MS = 10_000
+
+/** O erro de `mudarGestos` → a frase fixa; nunca a mensagem do erro (que pode trazer texto do servidor). */
+function fraseDoErroDosGestos(erro: unknown): string {
+  if (!(erro instanceof ErroDoAoVivo)) return TEXTO_DOS_GESTOS.naoMudou
+  if (erro.motivo === 'negado') return TEXTO_DOS_GESTOS.negado
+  if (erro.motivo === 'estado_invalido') return TEXTO_DOS_GESTOS.estadoInvalido
+  if (erro.motivo === 'limite') return TEXTO_DOS_GESTOS.limite
+  return TEXTO_DOS_GESTOS.naoMudou
+}
 
 /** Frases fixas do estado do canal (D15, N3), as mesmas no `/controle` e na aba Ao vivo do painel. */
 export const TEXTO_DO_CANAL = Object.freeze({
@@ -101,14 +138,141 @@ function descreverUltimo(ultimo: NonNullable<EstadoNoAr['ultimo']>, pedido: Pedi
   if (ultimo.motivo !== null) return TEXTO_DO_MOTIVO[ultimo.motivo]
   if (ultimo.resultado === 'recusado') return TEXTO_DOS_COMANDOS.recusado
   if (ultimo.resultado === 'falhou') return TEXTO_DOS_COMANDOS.falhaNoPalco
-  // `nenhuma` só vem com `gesto_sem_acao` (o leitor confere), já tratado acima; a frase da confirmação é da Tarefa 7
+  // `nenhuma` só vem com `gesto_sem_acao` (o leitor confere), já tratado acima; o gesto tem descrição própria (`descreverGesto`)
   if (ultimo.acao === 'nenhuma') return TEXTO_DO_MOTIVO.gesto_sem_acao
   const descricao = descreverAcao(ultimo.acao, pedido, listas)
   return ultimo.resultado === 'ok' ? `${descricao} ✓` : `${descricao} …`
 }
 
 /**
- * Os comandos por toque do `/controle` (e, na Tarefa 9, da aba Ao vivo), no esboço do DES-001 §9:
+ * O último resultado de um gesto (PLA-006, D6; DES-001 §10.1): o emoji do gesto (`GESTOS`) e o nome da ação do mapa
+ * (`ACOES`: "🤟 Clipe …" e depois "🤟 Clipe ✓"); `gesto_sem_acao` → "🤟 gesto sem ação no mapa"; outra recusa ou falha →
+ * o emoji e a frase fixa do motivo. O alvo (qual cena, qual som) não aparece: a tela não tem o mapa.
+ */
+function descreverGesto(ultimo: NonNullable<EstadoNoAr['ultimo']>): string {
+  const emoji = GESTOS.find((g) => g.gesto === ultimo.gesto)?.emoji ?? ''
+  if (ultimo.acao === 'nenhuma' || ultimo.motivo === 'gesto_sem_acao') return `${emoji} ${TEXTO_DOS_GESTOS.gestoSemAcao}`
+  if (ultimo.motivo !== null) return `${emoji} ${TEXTO_DO_MOTIVO[ultimo.motivo]}`
+  if (ultimo.resultado === 'recusado') return `${emoji} ${TEXTO_DOS_COMANDOS.recusado}`
+  if (ultimo.resultado === 'falhou') return `${emoji} ${TEXTO_DOS_COMANDOS.falhaNoPalco}`
+  const acao = ultimo.acao
+  const nome = ACOES.find((a) => a.acao === acao)?.rotulo ?? NOME_DA_ACAO[acao]
+  return ultimo.resultado === 'ok' ? `${emoji} ${nome} ✓` : `${emoji} ${nome} …`
+}
+
+/**
+ * O interruptor dos gestos (PLA-006, D7): um `role="switch"` "Gestos" com `aria-checked` igual ao `gestosLigados` do
+ * estado no ar (nunca o do toque). O toque pede o contrário do valor do estado e mostra "Mudando…" até o estado chegar com
+ * o valor pedido; sem a confirmação em `ESPERA_DO_INTERRUPTOR_MS` depois da resposta do banco, a frase e o switch de volta
+ * (o banco não avisa quando o valor pedido já era o gravado, VER-059). Desabilitado sem estado no ar (valor desconhecido)
+ * e enquanto muda. Ligar pede `habilitado` (canal `conectado`, consulta sem falha, sem ação no episódio em curso);
+ * desligar, com o último estado conhecido = ligados, não depende do canal (a função vai por HTTP e o banco nunca nega o
+ * desligar, PLA-006 I10; desvio consciente da letra da D7, VER-064), salvo com `podeDesligar` falso. Erros →
+ * frases fixas, numa `Mensagem` própria logo abaixo do switch (a do envio dos comandos continua a de cima).
+ */
+function InterruptorDosGestos({
+  gestosLigados,
+  habilitado,
+  podeDesligar,
+  mudandoGestos,
+  mudarGestos,
+}: {
+  gestosLigados: boolean | null
+  habilitado: boolean
+  podeDesligar: boolean
+  mudandoGestos: boolean
+  mudarGestos(ligado: boolean): Promise<void>
+}): ReactNode {
+  const idDoRotulo = `${useId()}-rotulo`
+  /** O valor pedido que ainda espera a confirmação pelo estado no ar (o ref é o que o prazo e as respostas leem). */
+  const [esperando, setEsperando] = useState<boolean | null>(null)
+  const esperandoAtual = useRef<boolean | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const prazo = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const montado = useRef(true)
+
+  function esperar(valor: boolean | null): void {
+    esperandoAtual.current = valor
+    setEsperando(valor)
+    if (valor === null && prazo.current !== null) {
+      clearTimeout(prazo.current)
+      prazo.current = null
+    }
+  }
+
+  useEffect(() => {
+    montado.current = true
+    return () => {
+      montado.current = false
+      if (prazo.current !== null) clearTimeout(prazo.current)
+      prazo.current = null
+    }
+  }, [])
+
+  // o estado no ar com o valor pedido confirma; com o valor antigo (a republicação de 30 s), nada muda
+  useEffect(() => {
+    if (gestosLigados !== null && esperandoAtual.current === gestosLigados) esperar(null)
+    // um valor novo do estado no ar torna velha a frase de "não confirmou"
+    if (esperandoAtual.current === null) setAviso((a) => (a === TEXTO_DOS_GESTOS.semConfirmacao ? null : a))
+  }, [gestosLigados])
+
+  // ligar pede o canal (`habilitado`); desligar, com o último estado conhecido = ligados, vale também sem ele (I10)
+  const podeTocar = gestosLigados === true ? habilitado || podeDesligar : gestosLigados === false && habilitado
+
+  function alternar(): void {
+    if (gestosLigados === null || !podeTocar) return
+    const alvo = !gestosLigados
+    setAviso(null)
+    esperar(alvo)
+    mudarGestos(alvo).then(
+      () => {
+        // o banco aceitou: daqui conta a espera pela confirmação (o estado no ar com o valor pedido)
+        if (!montado.current || esperandoAtual.current !== alvo) return
+        if (prazo.current !== null) clearTimeout(prazo.current)
+        prazo.current = setTimeout(() => {
+          prazo.current = null
+          if (!montado.current || esperandoAtual.current !== alvo) return
+          esperar(null)
+          setAviso(TEXTO_DOS_GESTOS.semConfirmacao)
+        }, ESPERA_DO_INTERRUPTOR_MS)
+      },
+      (erro: unknown) => {
+        if (!montado.current || esperandoAtual.current !== alvo) return
+        esperar(null)
+        setAviso(fraseDoErroDosGestos(erro))
+      },
+    )
+  }
+
+  const mudando = mudandoGestos || esperando !== null
+  const valor = mudando ? TEXTO_DOS_GESTOS.mudando : gestosLigados === null ? '' : gestosLigados ? TEXTO_DOS_GESTOS.ligados : TEXTO_DOS_GESTOS.desligados
+  return (
+    <div className="interruptor-dos-gestos">
+      <span id={idDoRotulo} className="interruptor-dos-gestos__rotulo">
+        {TEXTO_DOS_GESTOS.interruptor}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={gestosLigados === true}
+        aria-labelledby={idDoRotulo}
+        className="interruptor-dos-gestos__botao botao-grande"
+        disabled={!podeTocar || mudando}
+        onClick={alternar}
+      >
+        <span className="interruptor-dos-gestos__trilho" aria-hidden="true" />
+        <span className="interruptor-dos-gestos__valor" aria-live="polite">
+          {valor}
+        </span>
+      </button>
+      {aviso !== null && <Mensagem tom="erro">{aviso}</Mensagem>}
+    </div>
+  )
+}
+
+/**
+ * Os comandos por toque do `/controle` (e, na Tarefa 9, da aba Ao vivo), no esboço do DES-001 §9 (desde a E5, PLA-006 D6
+ * e D7: o "Último gesto" com o emoji e, acima dos avisos, o interruptor dos gestos):
  * estado (selo "AO VIVO" ou "TESTE", título, cena no OBS pelo nome de exibição da lista, aviso no ar pelo
  * título da lista, último resultado), avisos (▶ por aviso, "Próximo aviso", "Ocultar aviso"), sons (emoji
  * e rótulo), cenas (nome de exibição) e os botões CLIPE e MARCAR. Escolhe o que mostrar; quem decide se o
@@ -122,6 +286,10 @@ export function PainelDeComandos({
   pedidoDoUltimo = null,
   habilitado,
   enviar,
+  gestosLigados,
+  mudarGestos,
+  mudandoGestos,
+  podeDesligarGestos = true,
   nivelDoTitulo = 2,
 }: {
   episodio: { modo: 'ao_vivo' | 'teste'; titulo: string }
@@ -131,6 +299,17 @@ export function PainelDeComandos({
   pedidoDoUltimo?: PedidoDeComando | null
   habilitado: boolean
   enviar: (c: PedidoDeComando) => Promise<RespostaDoEnvio>
+  /** O interruptor dos gestos do estado no ar (`null` = sem estado no ar; PLA-006, D7). */
+  gestosLigados: boolean | null
+  /** Pede `definir_gestos_ligados` para o episódio da tela; rejeita com o erro da porta (a tela mostra a frase fixa). */
+  mudarGestos(ligado: boolean): Promise<void>
+  /** A chamada de `definir_gestos_ligados` está em curso. */
+  mudandoGestos: boolean
+  /**
+   * Desligar os gestos sem `habilitado` (canal fora de `conectado`); padrão `true`. A aba Ao vivo passa `false` durante uma
+   * ação no episódio em curso (a mesma janela em que nenhum comando sai).
+   */
+  podeDesligarGestos?: boolean
   /** Nível dos títulos dos grupos: `h2` no `/controle` (abaixo do `h1`), `h3` dentro de uma seção com `h2` (aba Ao vivo; rodada 1, N1). */
   nivelDoTitulo?: 2 | 3
 }): ReactNode {
@@ -176,13 +355,19 @@ export function PainelDeComandos({
         <p>
           {TEXTO_DOS_COMANDOS.cena}: <strong>{cena}</strong> · {TEXTO_DOS_COMANDOS.noAr}: <strong>{avisoNoAr === null ? TEXTO_DOS_COMANDOS.nenhumAviso : avisoNoAr.titulo}</strong>
         </p>
-        {ultimo !== null && (
-          <p>
-            {TEXTO_DOS_COMANDOS.ultimo}: <strong>{descreverUltimo(ultimo, pedidoDoUltimo, listas)}</strong>
-          </p>
-        )}
+        {ultimo !== null &&
+          (ultimo.origem === 'gesto' ? (
+            <p className="ultimo-gesto">
+              {TEXTO_DOS_GESTOS.ultimoGesto}: <strong>{descreverGesto(ultimo)}</strong>
+            </p>
+          ) : (
+            <p>
+              {TEXTO_DOS_COMANDOS.ultimo}: <strong>{descreverUltimo(ultimo, pedidoDoUltimo, listas)}</strong>
+            </p>
+          ))}
       </section>
       {aviso !== null && <Mensagem tom="erro">{aviso}</Mensagem>}
+      <InterruptorDosGestos gestosLigados={gestosLigados} habilitado={habilitado} podeDesligar={podeDesligarGestos} mudandoGestos={mudandoGestos} mudarGestos={mudarGestos} />
       <section className="comandos__grupo" aria-label={TEXTO_DOS_COMANDOS.avisos}>
         <Titulo>{TEXTO_DOS_COMANDOS.avisos}</Titulo>
         {listas.avisos.length === 0 ? (

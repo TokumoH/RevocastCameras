@@ -142,21 +142,25 @@ describe('criarRepositorioDoAoVivo', () => {
   })
 
   test('listar-dispositivos', async () => {
+    const CAMERA_2 = 'd0000000-0000-4000-8000-0000000000c2'
     const f = criarFalso()
     f.responder('dispositivos', {
       data: [
-        { id: DISP, tipo: 'camera', rotulo: 'Celular', camera_id: null, usuario_anonimo_id: UID, pareado_em: '2026-11-27T12:00:00+00:00', revogado_em: null },
-        { id: EP, tipo: 'tablet', rotulo: 'Novo tipo', camera_id: null, usuario_anonimo_id: null, pareado_em: null, revogado_em: null },
-        { id: MIDIA, tipo: 'obs_camera', rotulo: 'OBS', camera_id: DISP, usuario_anonimo_id: null, pareado_em: null, revogado_em: '2026-11-27T13:00:00+00:00' },
+        { id: DISP, tipo: 'camera', rotulo: 'Celular', camera_id: null, usuario_anonimo_id: UID, pareado_em: '2026-11-27T12:00:00+00:00', revogado_em: null, reconhecer_no: 'computador' },
+        { id: EP, tipo: 'tablet', rotulo: 'Novo tipo', camera_id: null, usuario_anonimo_id: null, pareado_em: null, revogado_em: null, reconhecer_no: null },
+        { id: MIDIA, tipo: 'obs_camera', rotulo: 'OBS', camera_id: DISP, usuario_anonimo_id: null, pareado_em: null, revogado_em: '2026-11-27T13:00:00+00:00', reconhecer_no: null },
+        // E5 (Tarefa 7; PLA-006, D5): nulo = celular (o padrão do app); um valor que o app não conhece também cai no padrão
+        { id: CAMERA_2, tipo: 'camera', rotulo: 'Reserva', camera_id: null, usuario_anonimo_id: null, pareado_em: null, revogado_em: null, reconhecer_no: 'nuvem' },
       ],
     })
     expect(await f.repo.listarDispositivos()).toEqual([
-      { id: DISP, tipo: 'camera', rotulo: 'Celular', cameraId: null, usuarioAnonimoId: UID, pareadoEm: '2026-11-27T12:00:00+00:00', revogadoEm: null },
-      { id: MIDIA, tipo: 'obs_camera', rotulo: 'OBS', cameraId: DISP, usuarioAnonimoId: null, pareadoEm: null, revogadoEm: '2026-11-27T13:00:00+00:00' },
+      { id: DISP, tipo: 'camera', rotulo: 'Celular', cameraId: null, usuarioAnonimoId: UID, pareadoEm: '2026-11-27T12:00:00+00:00', revogadoEm: null, reconhecerNo: 'computador' },
+      { id: MIDIA, tipo: 'obs_camera', rotulo: 'OBS', cameraId: DISP, usuarioAnonimoId: null, pareadoEm: null, revogadoEm: '2026-11-27T13:00:00+00:00', reconhecerNo: 'celular' },
+      { id: CAMERA_2, tipo: 'camera', rotulo: 'Reserva', cameraId: null, usuarioAnonimoId: null, pareadoEm: null, revogadoEm: null, reconhecerNo: 'celular' },
     ])
     expect(f.tirar()).toEqual([
       ['from', 'dispositivos'],
-      ['select', 'id, tipo, rotulo, camera_id, usuario_anonimo_id, pareado_em, revogado_em'],
+      ['select', 'id, tipo, rotulo, camera_id, usuario_anonimo_id, pareado_em, revogado_em, reconhecer_no'],
       ['order', 'tipo'],
     ])
     f.responder('dispositivos', { error: { code: '42501' }, status: 403 })

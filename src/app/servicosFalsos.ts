@@ -1008,9 +1008,11 @@ export function criarFalsosDeDispositivo(
     async registrar(l) {
       chamadas.registros.push({ ...l })
     },
-    // E5 (PLA-006, Tarefa 2): neutro (desligados) até a Tarefa 7 programar o interruptor nos falsos
-    async gestosLigados() {
-      return false
+    // E5 (PLA-006, Tarefa 7): o interruptor é o da carga programada (`definirCarga`), como o banco o devolve agora; outro
+    // episódio (ou nenhuma carga) → `invalido`, como `carregar`
+    async gestosLigados(episodioId) {
+      if (carga === null || carga.episodio.id !== episodioId) throw new ErroDoAoVivo('invalido')
+      return carga.episodio.gestosLigados
     },
   }
 

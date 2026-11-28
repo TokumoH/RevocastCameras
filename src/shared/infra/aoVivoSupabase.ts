@@ -99,7 +99,7 @@ export function criarRepositorioDoAoVivo(cliente: SupabaseClient): RepositorioDo
 
     async listarDispositivos() {
       const data = await executar(() =>
-        cliente.from('dispositivos').select('id, tipo, rotulo, camera_id, usuario_anonimo_id, pareado_em, revogado_em').order('tipo'),
+        cliente.from('dispositivos').select('id, tipo, rotulo, camera_id, usuario_anonimo_id, pareado_em, revogado_em, reconhecer_no').order('tipo'),
       )
       const dispositivos: Dispositivo[] = []
       for (const l of linhas(data)) {
@@ -113,6 +113,8 @@ export function criarRepositorioDoAoVivo(cliente: SupabaseClient): RepositorioDo
           usuarioAnonimoId: (l.usuario_anonimo_id as string | null) ?? null,
           pareadoEm: (l.pareado_em as string | null) ?? null,
           revogadoEm: (l.revogado_em as string | null) ?? null,
+          // E5 (PLA-006, D5): nulo = celular, o padrão do app; um valor que o app não conhece também cai no padrão
+          reconhecerNo: l.reconhecer_no === 'computador' ? 'computador' : 'celular',
         })
       }
       return dispositivos

@@ -126,6 +126,7 @@ describe('situacao', () => {
     usuarioAnonimoId: USUARIO_ANTIGO,
     pareadoEm: '2026-11-27T10:00:00Z',
     revogadoEm: null,
+    reconhecerNo: 'celular',
   }
   const presentes = new Set([DISPOSITIVO])
 

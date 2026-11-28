@@ -28,7 +28,8 @@ export const TEXTO_DO_CONTROLE = Object.freeze({
  * O conteúdo do `/controle` para um membro (os três papéis comandam, D5): `useAoVivo` e o
  * `PainelDeComandos`. Os botões só ficam habilitados com o canal `conectado`; `fechado`/`negado` dizem que
  * o acesso está sendo conferido (o `useAoVivo` já chamou `reavaliar()`); palco fora da presença só avisa
- * (o comando ainda pode chegar quando ele voltar). Interruptor de gestos fica para a E5 (D8).
+ * (o comando ainda pode chegar quando ele voltar). Desde a E5 (PLA-006, D6, D7), o `PainelDeComandos` traz também o
+ * interruptor dos gestos (o valor do estado no ar; `definir_gestos_ligados` pelo `useAoVivo`) e o "Último gesto".
  */
 export function ConteudoDoControle({
   titulo,
@@ -57,6 +58,8 @@ export function ConteudoDoControle({
   // (um de cada vez: o do canal explica o outro). As frases ficam também em `TEXTO_DO_CONTROLE` (testes).
   // Os botões seguem `av.podeComandar` (canal conectado e a última consulta do episódio sem falha): com a
   // frase de falha na tela, o episódio mostrado pode não ser o atual, e nenhum toque sai até a próxima consulta.
+  // A exceção é desligar os gestos (E5, VER-064): com o último estado no ar = ligados, o switch pede `false` mesmo sem
+  // canal (a função vai por HTTP; o banco nunca nega o desligar, PLA-006 I10). Ligar segue `av.podeComandar`.
   const aviso = avisoDoCanal(av.canal)
 
   return (
@@ -79,6 +82,9 @@ export function ConteudoDoControle({
             pedidoDoUltimo={av.pedidoDoUltimo}
             habilitado={av.podeComandar}
             enviar={av.enviar}
+            gestosLigados={av.gestosLigados}
+            mudarGestos={av.mudarGestos}
+            mudandoGestos={av.mudandoGestos}
           />
         )}
       </Cartao>
