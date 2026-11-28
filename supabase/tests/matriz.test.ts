@@ -166,7 +166,10 @@ const MATRIZ: Record<string, Record<Operacao, Regra>> = {
   // encerrar_ao_vivo), sem update para ninguém (privilégio revogado e política de update apagada).
   estudio_estado: { select: { permitidos: MEMBROS }, insert: { permitidos: [] }, update: { permitidos: [] }, delete: { permitidos: [] } },
   dispositivos: { select: { permitidos: [...EQUIPE, 'camera', 'obs_camera'] }, insert: { permitidos: [] }, update: { permitidos: [] }, delete: { permitidos: [] } },
-  registro_acoes: { select: { permitidos: MEMBROS }, insert: { permitidos: ['palco'] }, update: { permitidos: [] }, delete: { permitidos: [] } },
+  // E6 (PLA-007, D2; revisão 2, R1-N2): o insert direto saiu (privilégio e política); a escrita é só por public.registrar_acao
+  // (rls.test.ts, bloco E6). As 8 células de insert de authenticated passam a esperar permission denied e, com os privilégios
+  // dados na transação, a recusa da RLS; só a do palco mudou de permitida para negada.
+  registro_acoes: { select: { permitidos: MEMBROS }, insert: { permitidos: [] }, update: { permitidos: [] }, delete: { permitidos: [] } },
 }
 
 /**

@@ -236,6 +236,24 @@ describe('registro de ações e sons', () => {
     expect(r.rows[0].n).toBe(2)
   })
 
+  test('registro-gesto-id-so-gesto', async () => {
+    // E6 (PLA-007, D2; revisão 1, I6): gesto_id só em linha de gesto (check) e uma linha por gesto_id (índice único parcial).
+    const G = '44444444-4444-4444-8444-000000000001'
+    const comGesto = `insert into public.registro_acoes (episodio_id, origem, acao, membro_id, dispositivo_id, gesto_id) values ($1, $2, 'clipe', $3, $4, $5)`
+    expect(await recusa(comGesto, [ID_EPISODIO, 'toque', UID_ANA, null, G])).toEqual({ code: CHECK, constraint: 'registro_acoes_gesto_id_so_gesto' })
+    await db.query(comGesto, [ID_EPISODIO, 'gesto', null, ID_CAMERA, G]) // controle
+    expect(await recusa(comGesto, [ID_EPISODIO, 'gesto', null, ID_CAMERA, G])).toEqual({ code: DUPLICADO, constraint: 'registro_acoes_um_por_gesto' })
+    // Controles: gesto_id nulo em quantas linhas for (as de gesto gravadas na E5 e os toques).
+    await db.query(comGesto, [ID_EPISODIO, 'gesto', null, ID_CAMERA, null])
+    await db.query(comGesto, [ID_EPISODIO, 'gesto', null, ID_CAMERA, null])
+    await db.query(comGesto, [ID_EPISODIO, 'toque', UID_ANA, null, null])
+    const r = await db.query<{ n: number }>('select count(*)::int as n from public.registro_acoes')
+    expect(r.rows[0].n).toBe(4)
+    // O índice único parcial não é restrição de pg_constraint (o teste unicidades, abaixo, não o lista): é conferido aqui.
+    const indice = await db.query<{ d: string }>(`select pg_get_indexdef('public.registro_acoes_um_por_gesto'::regclass) as d`)
+    expect(indice.rows).toEqual([{ d: 'CREATE UNIQUE INDEX registro_acoes_um_por_gesto ON public.registro_acoes USING btree (gesto_id) WHERE (gesto_id IS NOT NULL)' }])
+  })
+
   test('som-volume-0-a-1', async () => {
     const midia = await criarMidia('som', 'sons/alto.mp3')
     const insere = `insert into public.sons (midia_id, rotulo, volume) values ($1, 'alto', $2)`

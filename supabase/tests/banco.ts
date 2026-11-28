@@ -285,3 +285,44 @@ export async function mensagensPublicadas(db: PGlite, topico: string): Promise<M
   )
   return r.rows
 }
+
+/** Linha de `registro_acoes` semeada pelo superusuário (`semearAcao`); o que não vier usa o padrão abaixo. */
+export type AcaoSemeada = {
+  /** Padrão: o episódio semeado (`ID_EPISODIO`). */
+  episodio?: string
+  /** Padrão: `toque`. */
+  origem?: 'toque' | 'gesto'
+  /** Padrão: `clipe`. */
+  acao?: string
+  cena?: string | null
+  som?: string | null
+  aviso?: string | null
+  /** Autor membro; sem ele, o autor é o dispositivo (padrão: o palco semeado, como o insert direto da E3 gravava). */
+  membro?: string | null
+  dispositivo?: string | null
+  /** Padrão: falso. */
+  teste?: boolean
+  /** `criado_em` = `now()` da transação menos estes segundos (padrão 0). */
+  segundosAtras?: number
+  /** Quantas linhas iguais (padrão 1). */
+  quantas?: number
+}
+
+/**
+ * Grava linhas de `registro_acoes` como superusuário, na transação do teste (PLA-007, Tarefa 1). Desde a E6 nenhuma sessão
+ * insere direto na tabela (só `public.registrar_acao`, que confere episódio ativo, autor e limite): os testes que só precisam
+ * de uma linha existente (leitura, `update`/`delete` sem efeito, `truncate`) a semeiam por aqui. Exatamente um autor
+ * (`registro_acoes_um_autor`): o membro, se vier; senão o dispositivo. Devolve os ids gravados.
+ */
+export async function semearAcao(db: PGlite, a: AcaoSemeada = {}): Promise<string[]> {
+  const membro = a.membro ?? null
+  const dispositivo = membro === null ? (a.dispositivo ?? ID_PALCO) : null
+  const r = await db.query<{ id: string }>(
+    `insert into public.registro_acoes (episodio_id, origem, acao, cena_id, som_id, aviso_id, membro_id, dispositivo_id, teste, criado_em)
+     select $1, $2::public.origem_acao, $3::public.acao_gesto, $4, $5, $6, $7, $8, $9, now() - $10::float8 * interval '1 second'
+     from generate_series(1, $11) returning id`,
+    [a.episodio ?? ID_EPISODIO, a.origem ?? 'toque', a.acao ?? 'clipe', a.cena ?? null, a.som ?? null, a.aviso ?? null,
+      membro, dispositivo, a.teste ?? false, a.segundosAtras ?? 0, a.quantas ?? 1],
+  )
+  return r.rows.map((l) => l.id)
+}

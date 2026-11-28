@@ -32,6 +32,7 @@ import {
   criarBanco,
   membroGoogle,
   mensagensPublicadas,
+  semearAcao,
   semearDados,
   sessaoAnonima,
   TEMPO_LIMITE_HOOK_MS,
@@ -98,7 +99,7 @@ const PRIVILEGIOS_AUTHENTICATED: Record<string, string[]> = {
   membros: ['SELECT'],
   membros_permitidos: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
   midias: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
-  registro_acoes: ['INSERT', 'SELECT'],
+  registro_acoes: ['SELECT'], // E6 (PLA-007, D2): o insert saiu; a escrita é só por public.registrar_acao
   sons: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
   tentativas_pareamento: [],
 }
@@ -191,8 +192,15 @@ const INSERE_CENA = `insert into public.cenas (nome_exibicao, nome_obs) values (
 const INSERE_EPISODIO = `insert into public.episodios (titulo) values ('Episódio novo')`
 const INSERE_AVISO = `insert into public.avisos (episodio_id, titulo) values ($1, 'Aviso novo')`
 
-// Mesma carga de registro_acoes para palco, câmera e estranho (sem RETURNING).
+// Mesma carga de registro_acoes para palco, câmera e estranho (sem RETURNING). Desde a E6 (PLA-007, D2) é o insert direto
+// que ninguém faz mais (permission denied): a linha existente dos testes vem de semearAcao (superusuário).
 const INSERE_ACAO = `insert into public.registro_acoes (episodio_id, origem, acao, dispositivo_id) values ($1, 'toque', 'clipe', $2)`
+// E6 (PLA-007, D2): a escrita do registro só por public.registrar_acao, no episódio ativo (o semeado, posto no modo teste).
+const REGISTRA_ACAO = 'select public.registrar_acao($1, $2, $3, $4, $5, $6, $7, $8)'
+/** Parâmetros de registrar_acao para um toque de clipe declarado pelo membro dado (padrão: a bia), com um comando novo. */
+const toqueDe = (membro: string = UID_BIA) => [ID_EPISODIO, crypto.randomUUID(), 'clipe', null, null, null, membro, null]
+/** Liga o modo teste no episódio semeado (o episódio ativo de que registrar_acao precisa). */
+const ativarEpisodioSemeado = () => db.query('update public.estudio_estado set episodio_teste_id = $1', [ID_EPISODIO])
 
 describe('membros e papéis', () => {
   test('estranho-nao-le', async () => {
@@ -274,18 +282,21 @@ describe('membros e papéis', () => {
   })
 
   test('membros-nao-registram-acao', async () => {
+    // E6 (PLA-007, D2): sem o privilégio de insert (permission denied antes da RLS) e com registrar_acao só para o palco.
+    await ativarEpisodioSemeado()
     for (const sessao of [ana, adm]) {
-      expect(erro(await comoSessao(db, sessao, INSERE_ACAO, [ID_EPISODIO, ID_PALCO])).message).toBe(violaRls('registro_acoes'))
+      expect(erro(await comoSessao(db, sessao, INSERE_ACAO, [ID_EPISODIO, ID_PALCO])).message).toBe(negado('registro_acoes'))
     }
     // Também com a autoria de membro declarada como a própria sessão (inclusive o estranho, fora da lista).
     await cadastrarEstranho()
     const comoMembro = `insert into public.registro_acoes (episodio_id, origem, acao, membro_id) values ($1, 'toque', 'clipe', $2)`
     for (const [sessao, uid] of [[ana, UID_ANA], [adm, UID_ADM], [bia, UID_BIA], [estranho, UID_ESTRANHO]] as const) {
-      expect(erro(await comoSessao(db, sessao, comoMembro, [ID_EPISODIO, uid])).message).toBe(violaRls('registro_acoes'))
+      expect(erro(await comoSessao(db, sessao, comoMembro, [ID_EPISODIO, uid])).message).toBe(negado('registro_acoes'))
+      expect(codigoDoErro(erro(await comoSessao(db, sessao, REGISTRA_ACAO, toqueDe(uid))))).toBe('42501')
     }
-    linhas(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO])) // controle
-    linhas(await comoSessao(db, palco, comoMembro, [ID_EPISODIO, UID_BIA])) // controle: o palco declara a autoria de membro
-    expect(await contar('registro_acoes')).toBe(2)
+    // Controle: o palco grava pela função o toque de um membro com papel (a autoria declarada de membro: e6-registrar-toque).
+    linhas(await comoSessao(db, palco, REGISTRA_ACAO, toqueDe(UID_BIA)))
+    expect(await contar('registro_acoes')).toBe(1)
   })
 
   test('so-admin-le-lista', async () => {
@@ -387,25 +398,35 @@ describe('dispositivos', () => {
   })
 
   test('palco-registra-acao', async () => {
+    // E6 (PLA-007, D2): o palco grava por registrar_acao; o insert direto dá permission denied.
+    await ativarEpisodioSemeado()
     const antes = await contar('registro_acoes')
-    linhas(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO]))
+    linhas(await comoSessao(db, palco, REGISTRA_ACAO, toqueDe()))
+    expect(await contar('registro_acoes')).toBe(antes + 1)
+    expect(erro(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO])).message).toBe(negado('registro_acoes'))
     expect(await contar('registro_acoes')).toBe(antes + 1)
   })
 
   test('camera-nao-registra-acao', async () => {
+    await ativarEpisodioSemeado()
     expect(erro(await comoSessao(db, camera, INSERE_ACAO, [ID_EPISODIO, ID_CAMERA])).message).toBe(
-      violaRls('registro_acoes'),
+      negado('registro_acoes'),
     )
     expect(erro(await comoSessao(db, obsCamera, INSERE_ACAO, [ID_EPISODIO, ID_OBS_CAMERA])).message).toBe(
-      violaRls('registro_acoes'),
+      negado('registro_acoes'),
     )
+    for (const sessao of [camera, obsCamera]) expect(codigoDoErro(erro(await comoSessao(db, sessao, REGISTRA_ACAO, toqueDe())))).toBe('42501')
+    expect(await contar('registro_acoes')).toBe(0)
   })
 
   test('estranho-nao-registra-acao', async () => {
     await cadastrarEstranho()
+    await ativarEpisodioSemeado()
     expect(erro(await comoSessao(db, estranho, INSERE_ACAO, [ID_EPISODIO, ID_PALCO])).message).toBe(
-      violaRls('registro_acoes'),
+      negado('registro_acoes'),
     )
+    expect(codigoDoErro(erro(await comoSessao(db, estranho, REGISTRA_ACAO, toqueDe())))).toBe('42501')
+    expect(await contar('registro_acoes')).toBe(0)
   })
 
   test('dispositivo-exige-anonima', async () => {
@@ -506,10 +527,10 @@ describe('preparação, lista e registro (Correção 1)', () => {
 
   test('estranho-nao-le-registro', async () => {
     await cadastrarEstranho()
-    linhas(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO]))
+    await semearAcao(db) // E6: a linha existente vem do superusuário (o insert direto do palco saiu)
     expect(await ids(estranho, 'registro_acoes')).toEqual([])
     expect(await ids(camera, 'registro_acoes')).toEqual([])
-    expect(await ids(palco, 'registro_acoes')).toEqual([]) // o palco só insere
+    expect(await ids(palco, 'registro_acoes')).toEqual([]) // o palco não lê (só grava, por registrar_acao)
     expect(await ids(bia, 'registro_acoes')).toHaveLength(1) // controle
   })
 
@@ -542,7 +563,7 @@ describe('preparação, lista e registro (Correção 1)', () => {
   test('dispositivos-nao-leem-membros-avisos-registro', async () => {
     // DES-001 §8: câmera e obs_camera não acessam avisos nem membros; registro_acoes é lido só por membros.
     await cadastrarEstranho()
-    linhas(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO]))
+    await semearAcao(db) // E6: a linha existente vem do superusuário (o insert direto do palco saiu)
     for (const tabela of ['avisos', 'membros', 'registro_acoes']) {
       for (const sessao of [camera, estranho, obsCamera]) expect(await ids(sessao, tabela), tabela).toEqual([])
     }
@@ -658,9 +679,9 @@ describe('preparação, lista e registro (Correção 1)', () => {
   })
 
   test('sem-escrita-direta', async () => {
-    // Tabelas que o cliente não escreve direto (só gatilho, funções da E3 ou o palco inserindo):
+    // Tabelas que o cliente não escreve direto (só gatilho, funções da E3 ou, desde a E6, registrar_acao):
     // nenhuma sessão, nem o admin, consegue inserir, alterar ou apagar.
-    linhas(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO]))
+    await semearAcao(db) // E6: a linha existente vem do superusuário (o insert direto do palco saiu)
     // A sessão tenta se ligar ao dispositivo novo (forma de um auto-pareamento sem código).
     const insereDispositivo = `insert into public.dispositivos (tipo, rotulo, usuario_anonimo_id) values ('obs_palco', 'PC 2', auth.uid())`
     const insereMembro = `insert into public.membros (id, email, nome) values ($1, 'nova@revocast.test', 'Nova')`
@@ -854,18 +875,19 @@ describe('preparação, lista e registro (Correção 1)', () => {
     // Controle: há as 13 tabelas (12 da E0 e tentativas_pareamento, da E3) e as 13 funções em public (a lista acima não
     // veio de um schema vazio): as 3 da E0 (papel_atual, dispositivo_atual, criar_perfil_membro), as 9 da E3
     // (criar_codigo_pareamento, parear_dispositivo, meu_dispositivo, revogar_dispositivo, episodio_ativo, iniciar_ao_vivo,
-    // encerrar_ao_vivo, definir_modo_teste, pode_usar_canal), a da E4 (enviar_sinal_de_video, VER-050) e as 4 da E5
-    // (definir_gestos_ligados, definir_reconhecimento, situacao_dos_gestos e enviar_gesto, VER-060): 17 funções.
+    // encerrar_ao_vivo, definir_modo_teste, pode_usar_canal), a da E4 (enviar_sinal_de_video, VER-050), as 4 da E5
+    // (definir_gestos_ligados, definir_reconhecimento, situacao_dos_gestos e enviar_gesto, VER-060) e as 2 da E6
+    // (registrar_acao e registro_do_episodio, VER-070): 19 funções.
     const n = await db.query<{ n: number }>(
       `select (select count(*) from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'public' and c.relkind = 'r')
             + (select count(*) from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public') as n`,
     )
-    expect(Number(n.rows[0].n)).toBe(13 + 17)
+    expect(Number(n.rows[0].n)).toBe(13 + 19)
   })
 
   test('anon-nao-le-nem-escreve', async () => {
     const { midia } = await criarMidiaESom()
-    linhas(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO]))
+    await semearAcao(db) // E6: a linha existente vem do superusuário (o insert direto do palco saiu)
     // Sessão anônima cadastrada, mas não pareada a nenhum dispositivo.
     const UID_SOLTA = '00000000-0000-4000-8000-00000000b009'
     await cadastrarUsuario(db, { uid: UID_SOLTA, email: null, anonimo: true, provedor: null, confirmado: false })
@@ -897,6 +919,7 @@ describe('preparação, lista e registro (Correção 1)', () => {
       ['mapa_gestos', `insert into public.mapa_gestos (gesto, acao) values ('Victory', 'clipe')`, []],
       ['estudio_estado', `insert into public.estudio_estado (id) values (1)`, []],
       ['dispositivos', `insert into public.dispositivos (tipo, rotulo) values ('obs_palco', 'PC 2')`, []],
+      // E6: authenticated também sem o privilégio de insert (permission denied), e a RLS nega com o privilégio dado.
       ['registro_acoes', INSERE_ACAO, [ID_EPISODIO, ID_PALCO]],
     ]
     for (const [tabela, sql, params] of insercoes) {
@@ -992,7 +1015,7 @@ describe('preparação, lista e registro (Correção 1)', () => {
   })
 
   test('ninguem-trunca', async () => {
-    linhas(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO]))
+    await semearAcao(db) // E6: a linha existente vem do superusuário (o insert direto do palco saiu)
     for (const sessao of [null, ana, adm, palco]) {
       expect(erro(await comoSessao(db, sessao, 'truncate public.registro_acoes')).message).toBe(
         'permission denied for table registro_acoes',
@@ -1740,11 +1763,14 @@ describe('E3 — pareamento, ao vivo e canais', () => {
     expect(erro(await comoSessao(db, null, REVOGA, [ID_PALCO])).message).toBe('permission denied for function revogar_dispositivo')
     expect(await dispositivoDe(palco)).toEqual([ID_PALCO]) // as recusas não revogaram
     expect(await ids(palco, 'midias')).toHaveLength(1)
-    linhas(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO])) // controle do insert
+    // Controle do registro (E6: por registrar_acao, no episódio ativo; o palco revogado também em e6-so-o-palco).
+    await definirTeste(ID_EPISODIO)
+    linhas(await comoSessao(db, palco, REGISTRA_ACAO, toqueDe()))
     expect(linhas(await comoSessao(db, ana, REVOGA, [ID_PALCO]))).toEqual([{ usuario: UID_SESSAO_PALCO }])
     expect(await dispositivoDe(palco)).toEqual([])
     expect(await ids(palco, 'midias')).toEqual([])
-    expect(erro(await comoSessao(db, palco, INSERE_ACAO, [ID_EPISODIO, ID_PALCO])).message).toBe(violaRls('registro_acoes'))
+    expect(codigoDoErro(erro(await comoSessao(db, palco, REGISTRA_ACAO, toqueDe())))).toBe('42501')
+    expect(await contar('registro_acoes')).toBe(1)
     expect(await usadoEm(pendente.dispositivo)).toEqual([]) // os pendentes do palco foram apagados
     // A sessão revogada continua na linha (aviso e auditoria, D5).
     const d = await db.query<{ usuario_anonimo_id: string; revogado: boolean }>(
@@ -1979,8 +2005,9 @@ describe('E3 — pareamento, ao vivo e canais', () => {
   })
 
   test('e3-funcoes-so-authenticated', async () => {
-    // As 9 funções da E3, a da E4 (enviar_sinal_de_video, VER-050) e as 4 da E5 (definir_gestos_ligados,
-    // definir_reconhecimento, situacao_dos_gestos e enviar_gesto, VER-060): SECURITY DEFINER, search_path vazio e EXECUTE só
+    // As 9 funções da E3, a da E4 (enviar_sinal_de_video, VER-050), as 4 da E5 (definir_gestos_ligados,
+    // definir_reconhecimento, situacao_dos_gestos e enviar_gesto, VER-060) e as 2 da E6 (registrar_acao e
+    // registro_do_episodio, VER-070): SECURITY DEFINER, search_path vazio e EXECUTE só
     // para authenticated (o rpc:grants-check confere o mesmo nas migrações; aqui, no banco dos testes).
     const r = await db.query<{ f: string; definer: boolean; config: string[]; anon: boolean; service: boolean; auth: boolean; publico: boolean }>(
       `select p.oid::regprocedure::text as f, p.prosecdef as definer, p.proconfig as config,
@@ -1990,7 +2017,8 @@ describe('E3 — pareamento, ao vivo e canais', () => {
        from pg_proc p where p.pronamespace = 'public'::regnamespace
          and p.proname in ('criar_codigo_pareamento', 'parear_dispositivo', 'meu_dispositivo', 'revogar_dispositivo', 'episodio_ativo',
                            'iniciar_ao_vivo', 'encerrar_ao_vivo', 'definir_modo_teste', 'pode_usar_canal', 'enviar_sinal_de_video',
-                           'definir_gestos_ligados', 'definir_reconhecimento', 'situacao_dos_gestos', 'enviar_gesto')
+                           'definir_gestos_ligados', 'definir_reconhecimento', 'situacao_dos_gestos', 'enviar_gesto',
+                           'registrar_acao', 'registro_do_episodio')
        order by 1`,
     )
     expect(r.rows.map((l) => l.f)).toEqual([
@@ -1998,6 +2026,7 @@ describe('E3 — pareamento, ao vivo e canais', () => {
       'definir_reconhecimento(uuid,local_reconhecimento)', 'encerrar_ao_vivo(uuid)', 'enviar_gesto(uuid,gesto)',
       'enviar_sinal_de_video(text,uuid,text)', 'episodio_ativo()',
       'iniciar_ao_vivo(uuid)', 'meu_dispositivo()', 'parear_dispositivo(text,tipo_dispositivo)', 'pode_usar_canal(text,text,boolean)',
+      'registrar_acao(uuid,uuid,acao_gesto,uuid,uuid,uuid,uuid,uuid)', 'registro_do_episodio(uuid,timestamp with time zone,uuid,integer)',
       'revogar_dispositivo(uuid)', 'situacao_dos_gestos()',
     ])
     for (const l of r.rows) {
@@ -3396,6 +3425,621 @@ describe('E3 — pareamento, ao vivo e canais', () => {
       expect(solto.gestos_do_palco).toBe('rb rp eb ep es')
       expect(await recebe(camera, TOPICO_PALCO)).toBe(true) // a recepção que e5-repareamento e a matriz negam
       expect(await recebe(palco, `gestos:${ID_PALCO}`)).toBe(true)
+    })
+  })
+
+  // E6 (PLA-007, Tarefa 1; VER-070): a escrita de registro_acoes só por public.registrar_acao (D2, D3) e a leitura paginada por
+  // public.registro_do_episodio (D5). Modo teste com o episódio semeado, salvo dito. "Gesto publicado" = o enviar_gesto real
+  // chamado pela câmera, que grava em gestos:<uid da sessão do palco> (realtime.send da simulação).
+  describe('E6 — registro de ações', () => {
+    const LE = 'select *, criado_em::text as cursor_em from public.registro_do_episodio($1, $2, $3, $4)'
+    const ENVIA_GESTO = 'select public.enviar_gesto($1, $2) as r'
+    /** JANELA_DO_GESTO (D2): o gesto publicado sustenta a linha de registro por 2 min. */
+    const JANELA_DO_GESTO_S = 120
+    const TOPICO_PALCO = `gestos:${UID_SESSAO_PALCO}`
+    const ID_SOM_1 = '00000000-0000-4000-8000-00000000e001'
+    const ID_SOM_2 = '00000000-0000-4000-8000-00000000e002'
+    const ID_CENA_2 = '00000000-0000-4000-8000-00000000e003'
+    const ID_AVISO_OUTRO = '00000000-0000-4000-8000-00000000e004'
+    type Chamada = {
+      episodio: string | null; comando: string | null; acao: string | null; cena: string | null; som: string | null
+      aviso: string | null; membro: string | null; dispositivo: string | null
+    }
+    let contadorDeComandos = 0
+    /** Um uuid novo para o comando (o comandoId do palco; no gesto, o gesto_id que a câmera publicou). */
+    const novoComando = () => {
+      contadorDeComandos += 1
+      return `44444444-4444-4444-8444-${contadorDeComandos.toString(16).padStart(12, '0')}`
+    }
+    /** Toque de clipe da ana no episódio semeado; o que vier em `c` substitui o padrão (inclusive com null). */
+    const toque = (c: Partial<Chamada> = {}): Chamada => ({
+      episodio: ID_EPISODIO, comando: novoComando(), acao: 'clipe', cena: null, som: null, aviso: null, membro: UID_ANA, dispositivo: null, ...c,
+    })
+    /** Gesto da câmera semeada com o gesto_id dado; a ação padrão é a do Victory no mapa semeado (proxima_cena, com a cena). */
+    const doGesto = (gestoId: string, c: Partial<Chamada> = {}): Chamada =>
+      toque({ comando: gestoId, acao: 'proxima_cena', cena: ID_CENA, membro: null, dispositivo: ID_CAMERA, ...c })
+    const parametros = (c: Chamada) => [c.episodio, c.comando, c.acao, c.cena, c.som, c.aviso, c.membro, c.dispositivo]
+    /** 'ok' ou o código do erro de registrar_acao. */
+    async function registrar(quem: Claims | null, c: Chamada): Promise<string> {
+      const r = await comoSessao(db, quem, REGISTRA_ACAO, parametros(c))
+      return r instanceof Error ? `erro ${codigoDoErro(r)}` : 'ok'
+    }
+    /**
+     * Publica o gesto pela câmera (o enviar_gesto real). Antes, os gestos já publicados vão para antes, mantendo a ordem entre
+     * eles, com o mais novo 3 s antes do now() da transação: o intervalo do servidor é de 2,5 s, e o inserted_at que o
+     * realtime.send grava é o do relógio (clock_timestamp), não o now() da transação.
+     */
+    async function publicar(gestoId: string, g: string, quem: Claims = camera): Promise<void> {
+      await db.query(`update realtime.messages set inserted_at = inserted_at
+        - (select max(m.inserted_at) from realtime.messages m where m.event = 'gesto') + timezone('utc', now()) - interval '3 seconds'
+        where event = 'gesto'`)
+      expect(linhas(await comoSessao<{ r: string }>(db, quem, ENVIA_GESTO, [gestoId, g]))).toEqual([{ r: 'enviado' }])
+    }
+    const ligarGestos = () => db.query('update public.episodios set gestos_ligados = true where id = $1', [ID_EPISODIO])
+    const criarEpisodioOutro = () => db.query(`insert into public.episodios (id, titulo) values ($1, 'Outro')`, [ID_OUTRO])
+    /** Dois sons (Som 1 e Som 2), semeados como superusuário. */
+    async function criarSons(): Promise<void> {
+      for (const [id, n] of [[ID_SOM_1, 1], [ID_SOM_2, 2]] as const) {
+        const midia = (await db.query<{ id: string }>(
+          `insert into public.midias (tipo, nome, caminho, mime, tamanho_bytes) values ('som', $1, $2, 'audio/mpeg', 10) returning id`,
+          [`som ${n}`, `sons/e6-${n}.mp3`])).rows[0].id
+        await db.query(`insert into public.sons (id, midia_id, rotulo, emoji) values ($1, $2, $3, '👏')`, [id, midia, `Som ${n}`])
+      }
+    }
+    /** Roda o comando como superusuário num savepoint e devolve ['ok'] ou [código, restrição] do erro. */
+    async function comoDono(sql: string, params: unknown[] = []): Promise<(string | undefined)[]> {
+      await db.exec('savepoint dono')
+      try {
+        await db.query(sql, params)
+      } catch (e) {
+        await db.exec('rollback to savepoint dono')
+        return [codigoDoErro(e as Error), (e as { constraint?: string }).constraint]
+      }
+      await db.exec('release savepoint dono')
+      return ['ok']
+    }
+    /** Travas advisory de transação desta conexão com a chave hashtext(chave) (a mesma consulta do bloco da E5). */
+    const TRAVAS = `select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and granted and mode = 'ExclusiveLock'
+      and ((classid::int8 << 32) | objid::int8) = hashtext($1)::int8 and objsubid = 1`
+    const travas = async (chave: string) => (await db.query<{ n: number }>(TRAVAS, [chave])).rows[0].n
+    const migracaoDoRegistro = () => MIGRACOES.find((m) => m.arquivo.endsWith('_registro_de_acoes.sql'))!.sql
+    const normal = (t: string) => t.replace(/\s+/g, ' ').trim()
+    const ASSINATURA_REGISTRAR = 'public.registrar_acao(uuid, uuid, public.acao_gesto, uuid, uuid, uuid, uuid, uuid)'
+    const ASSINATURA_LER = 'public.registro_do_episodio(uuid, timestamptz, uuid, integer)'
+    const definicao = async (assinatura: string) =>
+      (await db.query<{ d: string }>('select pg_get_functiondef($1::regprocedure) as d', [assinatura])).rows[0].d
+
+    /** Uma linha de registro_do_episodio, com o criado_em também em texto (cursor_em: o Date do JavaScript perde os microssegundos). */
+    type LinhaLida = {
+      id: string; criado_em: Date; origem: string; acao: string; teste: boolean; cena_id: string | null; cena_nome: string | null
+      som_id: string | null; som_rotulo: string | null; som_emoji: string | null; aviso_id: string | null; aviso_titulo: string | null
+      membro_id: string | null; membro_nome: string | null; dispositivo_id: string | null; dispositivo_tipo: string | null
+      dispositivo_rotulo: string | null; cursor_em: string
+    }
+    const ler = (quem: Claims | null, episodio: string | null = ID_EPISODIO, antesEm: string | null = null, antesId: string | null = null, limite: number | null = 50) =>
+      comoSessao<LinhaLida>(db, quem, LE, [episodio, antesEm, antesId, limite])
+    /** Todas as páginas da função, seguindo o cursor (criado_em, id) da última linha de cada página. */
+    async function lerTudo(quem: Claims, limite = 50): Promise<{ paginas: number[]; lidas: LinhaLida[] }> {
+      const paginas: number[] = []
+      const lidas: LinhaLida[] = []
+      let antesEm: string | null = null
+      let antesId: string | null = null
+      for (;;) {
+        const pagina: LinhaLida[] = linhas(await ler(quem, ID_EPISODIO, antesEm, antesId, limite))
+        paginas.push(pagina.length)
+        lidas.push(...pagina)
+        if (pagina.length < limite) return { paginas, lidas }
+        antesEm = pagina[pagina.length - 1].cursor_em
+        antesId = pagina[pagina.length - 1].id
+      }
+    }
+    /** Três linhas com cena, som, aviso, membro e dispositivo (os nomes que a função junta), em instantes distintos. */
+    async function semearComNomes(): Promise<void> {
+      await criarSons()
+      await semearAcao(db, { acao: 'cena', cena: ID_CENA, membro: UID_ANA, segundosAtras: 3 })
+      await semearAcao(db, { origem: 'gesto', acao: 'som', som: ID_SOM_1, dispositivo: ID_CAMERA, segundosAtras: 2 })
+      await semearAcao(db, { acao: 'proximo_aviso', aviso: ID_AVISO, membro: UID_BIA, segundosAtras: 1 })
+    }
+
+    beforeEach(async () => {
+      await definirTeste(ID_EPISODIO)
+    })
+
+    // ----- escrita só por função (D2) -----
+
+    test.each(['palco', 'ana', 'adm', 'camera'])('e6-insert-direto-negado: %s', async (nome) => {
+      const quem = sessao(nome)!
+      const [sql, params]: [string, unknown[]] = nome === 'ana' || nome === 'adm'
+        ? [`insert into public.registro_acoes (episodio_id, origem, acao, membro_id) values ($1, 'toque', 'clipe', $2)`, [ID_EPISODIO, quem.sub]]
+        : [INSERE_ACAO, [ID_EPISODIO, nome === 'palco' ? ID_PALCO : ID_CAMERA]]
+      expect(erro(await comoSessao(db, quem, sql, params)).message).toBe(negado('registro_acoes'))
+      expect(await contar('registro_acoes')).toBe(0)
+    })
+
+    test('e6-registrar-toque', async () => {
+      expect(await registrar(palco, toque({ acao: 'clipe', membro: UID_ANA }))).toBe('ok')
+      const r = await db.query(`select episodio_id, origem::text as origem, acao::text as acao, membro_id, dispositivo_id, teste, gesto_id,
+        criado_em = now() as agora from public.registro_acoes`)
+      expect(r.rows).toEqual([
+        { episodio_id: ID_EPISODIO, origem: 'toque', acao: 'clipe', membro_id: UID_ANA, dispositivo_id: null, teste: true, gesto_id: null, agora: true },
+      ])
+    })
+
+    test('e6-servidor-poe-hora-e-modo', async () => {
+      expect(await registrar(palco, toque({ acao: 'clipe' }))).toBe('ok') // no modo teste
+      linhas(await comoSessao(db, ana, 'select public.iniciar_ao_vivo($1)', [ID_EPISODIO]))
+      expect(await registrar(palco, toque({ acao: 'marcador' }))).toBe('ok') // ao vivo
+      const r = await db.query(`select x.acao::text as acao, x.teste, x.criado_em = now() as agora from public.registro_acoes x order by x.acao`)
+      expect(r.rows).toEqual([{ acao: 'clipe', teste: true, agora: true }, { acao: 'marcador', teste: false, agora: true }])
+      // O cliente não tem parâmetro de hora nem de modo (nem de origem: a função a tira do autor).
+      const a = await db.query(
+        `select pg_get_function_arguments(p.oid) as a from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'registrar_acao'`)
+      expect(a.rows).toEqual([{ a: 'p_episodio uuid, p_comando uuid, p_acao acao_gesto, p_cena uuid, p_som uuid, p_aviso uuid, p_membro uuid, p_dispositivo uuid' }])
+    })
+
+    test('e6-so-no-episodio-ativo', async () => {
+      await criarEpisodioOutro()
+      const visto: [string, string][] = []
+      visto.push(['outro rascunho', await registrar(palco, toque({ episodio: ID_OUTRO }))]) // o ativo é o semeado
+      await definirTeste(null)
+      visto.push(['sem episódio ativo', await registrar(palco, toque())])
+      await definirTeste(ID_EPISODIO)
+      linhas(await comoSessao(db, ana, 'select public.iniciar_ao_vivo($1)', [ID_EPISODIO]))
+      linhas(await comoSessao(db, ana, 'select public.encerrar_ao_vivo($1)', [ID_EPISODIO]))
+      await definirTeste(ID_OUTRO) // há episódio ativo (o outro), mas o pedido é do encerrado
+      visto.push(['encerrado', await registrar(palco, toque())])
+      expect(visto).toEqual([['outro rascunho', 'erro 55000'], ['sem episódio ativo', 'erro 55000'], ['encerrado', 'erro 55000']])
+      expect(await contar('registro_acoes')).toBe(0)
+      expect(await registrar(palco, toque({ episodio: ID_OUTRO }))).toBe('ok') // controle: o outro, agora ativo
+    })
+
+    test.each(['ana', 'bia', 'adm', 'estranho', 'camera', 'obs_camera', 'solta', 'revogado', 'anon'])('e6-so-o-palco: %s', async (nome) => {
+      await cadastrarSessoesExtras()
+      const r = await comoSessao(db, sessao(nome), REGISTRA_ACAO, parametros(toque()))
+      if (nome === 'anon') expect(erro(r).message).toBe('permission denied for function registrar_acao')
+      else expect(codigoDoErro(erro(r))).toBe('42501')
+      expect(await contar('registro_acoes')).toBe(0)
+      expect(await registrar(palco, toque())).toBe('ok') // controle
+    })
+
+    test('e6-palco-antigo', async () => {
+      const { codigo } = await criarCodigo('obs_palco', null, ID_PALCO)
+      const nova = await novaAnonima()
+      expect((await parear(nova, codigo, 'obs_palco')).dispositivo).toBe(ID_PALCO)
+      expect(await registrar(palco, toque())).toBe('erro 42501') // a sessão antiga do palco trocado
+      expect(await registrar(nova, toque())).toBe('ok') // controle: a sessão nova do mesmo palco
+      expect(await contar('registro_acoes')).toBe(1)
+    })
+
+    test('e6-um-autor', async () => {
+      const casos: [string, Chamada][] = [
+        ['os dois autores', toque({ dispositivo: ID_CAMERA })],
+        ['nenhum autor', toque({ membro: null })],
+        ['p_comando nulo', toque({ comando: null })],
+        ['p_acao nula', toque({ acao: null })],
+        ['p_episodio nulo', toque({ episodio: null })],
+      ]
+      for (const [caso, c] of casos) expect([caso, await registrar(palco, c)]).toEqual([caso, 'erro 22023'])
+      expect(await contar('registro_acoes')).toBe(0)
+    })
+
+    const ALVO_INCOERENTE: [string, Partial<Chamada>][] = [
+      ['cena sem p_cena', { acao: 'cena' }],
+      ['cena com p_som', { acao: 'cena', cena: ID_CENA, som: ID_SOM_1 }],
+      ['som sem p_som', { acao: 'som' }],
+      ['proximo_aviso sem p_aviso', { acao: 'proximo_aviso' }],
+      ['clipe com p_cena', { acao: 'clipe', cena: ID_CENA }],
+      ['ocultar_aviso com p_aviso', { acao: 'ocultar_aviso', aviso: ID_AVISO }],
+      ['nenhuma', { acao: 'nenhuma' }],
+      // Alvo certo mais um alvo de outra ação (revisão da Tarefa 1, I1: as conferências cruzadas de cada ramo).
+      ['proximo_aviso com p_cena', { acao: 'proximo_aviso', aviso: ID_AVISO, cena: ID_CENA }],
+      ['proximo_aviso com p_som', { acao: 'proximo_aviso', aviso: ID_AVISO, som: ID_SOM_1 }],
+      ['cena com p_aviso', { acao: 'cena', cena: ID_CENA, aviso: ID_AVISO }],
+      ['som com p_cena', { acao: 'som', som: ID_SOM_1, cena: ID_CENA }],
+      ['som com p_aviso', { acao: 'som', som: ID_SOM_1, aviso: ID_AVISO }],
+      ['proxima_cena com p_som', { acao: 'proxima_cena', cena: ID_CENA, som: ID_SOM_1 }],
+      ['proxima_cena com p_aviso', { acao: 'proxima_cena', cena: ID_CENA, aviso: ID_AVISO }],
+      ['marcador com p_som', { acao: 'marcador', som: ID_SOM_1 }],
+    ]
+    test.each(ALVO_INCOERENTE)('e6-alvo-coerente: %s é recusado', async (_caso, c) => {
+      await criarSons()
+      expect(await registrar(palco, toque(c))).toBe('erro 22023')
+      expect(await contar('registro_acoes')).toBe(0)
+    })
+
+    test('e6-alvo-coerente: os pares certos das 7 ações gravam', async () => {
+      await criarSons()
+      const certos: Partial<Chamada>[] = [
+        { acao: 'cena', cena: ID_CENA }, { acao: 'proxima_cena', cena: ID_CENA }, { acao: 'som', som: ID_SOM_1 },
+        { acao: 'proximo_aviso', aviso: ID_AVISO }, { acao: 'ocultar_aviso' }, { acao: 'clipe' }, { acao: 'marcador' },
+      ]
+      for (const c of certos) expect([c.acao, await registrar(palco, toque(c))]).toEqual([c.acao, 'ok'])
+      const r = await db.query(`select x.acao::text as acao, x.cena_id, x.som_id, x.aviso_id from public.registro_acoes x order by x.acao`)
+      expect(r.rows).toEqual([ // na ordem do enum
+        { acao: 'clipe', cena_id: null, som_id: null, aviso_id: null },
+        { acao: 'marcador', cena_id: null, som_id: null, aviso_id: null },
+        { acao: 'cena', cena_id: ID_CENA, som_id: null, aviso_id: null },
+        { acao: 'som', cena_id: null, som_id: ID_SOM_1, aviso_id: null },
+        { acao: 'proximo_aviso', cena_id: null, som_id: null, aviso_id: ID_AVISO },
+        { acao: 'ocultar_aviso', cena_id: null, som_id: null, aviso_id: null },
+        { acao: 'proxima_cena', cena_id: ID_CENA, som_id: null, aviso_id: null },
+      ])
+    })
+
+    test('e6-aviso-de-outro-episodio', async () => {
+      await criarEpisodioOutro()
+      await db.query(`insert into public.avisos (id, episodio_id, titulo) values ($1, $2, 'Aviso do outro')`, [ID_AVISO_OUTRO, ID_OUTRO])
+      expect(await registrar(palco, toque({ acao: 'proximo_aviso', aviso: ID_AVISO_OUTRO }))).toBe('erro 22023')
+      expect(await registrar(palco, toque({ acao: 'proximo_aviso', aviso: ID_AVISO }))).toBe('ok') // controle: o do próprio episódio
+      expect(await contar('registro_acoes')).toBe(1)
+    })
+
+    test('e6-toque-sem-papel-negado', async () => {
+      await cadastrarEstranho() // tem linha em membros, mas não em membros_permitidos
+      expect(await registrar(palco, toque({ membro: UID_ESTRANHO }))).toBe('erro 22023')
+      expect(await registrar(palco, toque({ membro: ID_CAMERA }))).toBe('erro 22023') // um id que não é membro
+      expect(await registrar(palco, toque({ membro: UID_BIA }))).toBe('ok') // controle
+      // Tirada da lista, perde o papel na hora (a mesma junção de papel_atual()).
+      await db.query('delete from public.membros_permitidos where email = $1', [EMAIL_BIA])
+      expect(await registrar(palco, toque({ membro: UID_BIA }))).toBe('erro 22023')
+      expect(await contar('registro_acoes')).toBe(1)
+    })
+
+    // ----- gesto ligado a um gesto publicado, com a ação do mapa e uma linha por gesto (D2; revisão 1, I6) -----
+
+    test('e6-registrar-gesto', async () => {
+      await ligarGestos()
+      const g = novoComando()
+      await publicar(g, 'Victory')
+      expect(await registrar(palco, doGesto(g))).toBe('ok')
+      const r = await db.query(
+        `select origem::text as origem, acao::text as acao, cena_id, membro_id, dispositivo_id, gesto_id, teste from public.registro_acoes`)
+      expect(r.rows).toEqual([{ origem: 'gesto', acao: 'proxima_cena', cena_id: ID_CENA, membro_id: null, dispositivo_id: ID_CAMERA, gesto_id: g, teste: true }])
+    })
+
+    test('e6-gesto-sem-publicacao-negado', async () => {
+      await ligarGestos()
+      const g = novoComando()
+      expect(await registrar(palco, doGesto(g))).toBe('erro 22023') // nunca publicado
+      await publicar(g, 'Victory')
+      expect(await registrar(palco, doGesto(g))).toBe('ok') // controle: o mesmo, depois de publicado
+      expect(await contar('registro_acoes')).toBe(1)
+    })
+
+    test('e6-gesto-de-outro-dispositivo-negado', async () => {
+      await ligarGestos()
+      const g = novoComando()
+      await publicar(g, 'Victory') // pela câmera
+      expect(await registrar(palco, doGesto(g, { dispositivo: ID_OBS_CAMERA }))).toBe('erro 22023')
+      expect(await registrar(palco, doGesto(g))).toBe('ok') // controle
+      expect(await contar('registro_acoes')).toBe(1)
+    })
+
+    test('e6-gesto-com-acao-fora-do-mapa', async () => {
+      await ligarGestos()
+      const g = novoComando()
+      await publicar(g, 'Victory') // mapa semeado: ✌️ → proxima_cena
+      expect(await registrar(palco, doGesto(g, { acao: 'marcador', cena: null }))).toBe('erro 22023')
+      expect(await registrar(palco, doGesto(g, { acao: 'clipe', cena: null }))).toBe('erro 22023')
+      expect(await registrar(palco, doGesto(g))).toBe('ok')
+      expect(await contar('registro_acoes')).toBe(1)
+    })
+
+    test('e6-gesto-com-alvo-fora-do-mapa', async () => {
+      await ligarGestos()
+      await criarSons()
+      await db.query(`insert into public.cenas (id, nome_exibicao, nome_obs) values ($1, 'Outra', 'Cena Outra')`, [ID_CENA_2])
+      await db.query(`update public.mapa_gestos set acao = 'som', som_id = $1 where gesto = 'Thumb_Up'`, [ID_SOM_1])
+      await db.query(`update public.mapa_gestos set acao = 'cena', cena_id = $1 where gesto = 'ILoveYou'`, [ID_CENA])
+      const som = novoComando()
+      await publicar(som, 'Thumb_Up') // 👍 → som S1
+      expect(await registrar(palco, doGesto(som, { acao: 'som', cena: null, som: ID_SOM_2 }))).toBe('erro 22023')
+      expect(await registrar(palco, doGesto(som, { acao: 'som', cena: null, som: ID_SOM_1 }))).toBe('ok')
+      const cena = novoComando()
+      await publicar(cena, 'ILoveYou') // 🤟 → cena semeada
+      expect(await registrar(palco, doGesto(cena, { acao: 'cena', cena: ID_CENA_2 }))).toBe('erro 22023')
+      expect(await registrar(palco, doGesto(cena, { acao: 'cena', cena: ID_CENA }))).toBe('ok')
+      expect(await contar('registro_acoes')).toBe(2)
+    })
+
+    test('e6-gesto-uma-linha-so', async () => {
+      await ligarGestos()
+      const g = novoComando()
+      await publicar(g, 'Victory') // uma vez
+      expect(await registrar(palco, doGesto(g))).toBe('ok')
+      expect(await registrar(palco, doGesto(g))).toBe('erro 22023') // a mesma ação do mapa, de novo
+      expect((await db.query('select gesto_id from public.registro_acoes')).rows).toEqual([{ gesto_id: g }])
+    })
+
+    test('e6-gesto-indice-unico', async () => {
+      const g = novoComando()
+      const insere = `insert into public.registro_acoes (episodio_id, origem, acao, dispositivo_id, gesto_id) values ($1, 'gesto', 'clipe', $2, $3)`
+      expect(await comoDono(insere, [ID_EPISODIO, ID_CAMERA, g])).toEqual(['ok'])
+      expect(await comoDono(insere, [ID_EPISODIO, ID_CAMERA, g])).toEqual(['23505', 'registro_acoes_um_por_gesto'])
+      expect(await comoDono(`insert into public.registro_acoes (episodio_id, origem, acao, membro_id, gesto_id) values ($1, 'toque', 'clipe', $2, $3)`,
+        [ID_EPISODIO, UID_ANA, novoComando()])).toEqual(['23514', 'registro_acoes_gesto_id_so_gesto'])
+      // Controles: linhas com gesto_id nulo (as de gesto gravadas na E5 e os toques) convivem; o índice é parcial.
+      expect(await comoDono(insere, [ID_EPISODIO, ID_CAMERA, null])).toEqual(['ok'])
+      expect(await comoDono(insere, [ID_EPISODIO, ID_CAMERA, null])).toEqual(['ok'])
+      expect(await contar('registro_acoes')).toBe(3)
+    })
+
+    test('e6-gesto-reusado-pega-o-primeiro', async () => {
+      // Mapa semeado: ✌️ → proxima_cena, ✊ → marcador. Uma câmera fora do normal publica o mesmo gesto_id em dois gestos;
+      // o palco executa só a primeira mensagem de cada id (revisão 2, R1-N3).
+      await ligarGestos()
+      const g = novoComando()
+      await publicar(g, 'Victory')
+      await publicar(g, 'Closed_Fist') // 3 s depois (o intervalo do servidor)
+      expect((await mensagensPublicadas(db, TOPICO_PALCO)).map((m) => m.payload?.gesto)).toEqual(['Victory', 'Closed_Fist'])
+      await db.exec('savepoint reusado')
+      expect(await registrar(palco, doGesto(g))).toBe('ok') // vale a primeira publicação, a que o palco executou
+      await db.exec('rollback to savepoint reusado')
+      expect(await registrar(palco, doGesto(g, { acao: 'marcador', cena: null }))).toBe('erro 22023') // numa outra transação
+      expect(await contar('registro_acoes')).toBe(0)
+    })
+
+    test('e6-gesto-com-mapa-mudado', async () => {
+      await ligarGestos()
+      const g = novoComando()
+      await publicar(g, 'Victory') // com o mapa ✌️ → proxima_cena
+      linhas(await comoSessao(db, adm, `update public.mapa_gestos set acao = 'clipe' where gesto = 'Victory'`))
+      // O palco executou pelo mapa que tinha carregado; o banco confere o mapa dele, lido na chamada: falha segura (VER-070, Riscos).
+      expect(await registrar(palco, doGesto(g))).toBe('erro 22023')
+      expect(await contar('registro_acoes')).toBe(0)
+    })
+
+    test('e6-gesto-antigo-negado', async () => {
+      await ligarGestos()
+      const g = novoComando()
+      await publicar(g, 'Victory')
+      // A fronteira pelo inserted_at gravado na mesma transação (o now() é o mesmo que a função lê), não pelo tempo real.
+      const recuar = (s: number) => db.query(
+        `update realtime.messages set inserted_at = timezone('utc', now()) - $1::int * interval '1 second' where event = 'gesto'`, [s])
+      await recuar(JANELA_DO_GESTO_S + 1)
+      expect(await registrar(palco, doGesto(g))).toBe('erro 22023')
+      await recuar(JANELA_DO_GESTO_S - 1)
+      expect(await registrar(palco, doGesto(g))).toBe('ok')
+    })
+
+    test('e6-gesto-de-outro-palco-negado', async () => {
+      await ligarGestos()
+      const antigo = novoComando()
+      await publicar(antigo, 'Victory') // em gestos:<uid antigo do palco>
+      const { codigo } = await criarCodigo('obs_palco', null, ID_PALCO)
+      const nova = await novaAnonima()
+      expect((await parear(nova, codigo, 'obs_palco')).dispositivo).toBe(ID_PALCO)
+      expect(await mensagensPublicadas(db, TOPICO_PALCO)).toHaveLength(1)
+      expect(await registrar(nova, doGesto(antigo))).toBe('erro 22023') // o tópico conferido é o da sessão que chama
+      const novo = novoComando()
+      await publicar(novo, 'Victory') // agora em gestos:<uid novo>
+      expect(await mensagensPublicadas(db, `gestos:${nova.sub}`)).toHaveLength(1)
+      expect(await registrar(nova, doGesto(novo))).toBe('ok') // controle
+      expect(await contar('registro_acoes')).toBe(1)
+    })
+
+    // ----- limite com trava (D3) -----
+
+    test('e6-limite-por-minuto', async () => {
+      await semearAcao(db, { quantas: 60, segundosAtras: 30 })
+      expect(await registrar(palco, toque())).toBe('erro 54000')
+      expect(await contar('registro_acoes')).toBe(60) // nenhuma linha nova
+      await db.query(`update public.registro_acoes set criado_em = now() - interval '61 seconds'`)
+      expect(await registrar(palco, toque())).toBe('ok')
+      expect(await contar('registro_acoes')).toBe(61)
+    })
+
+    test('e6-limite-por-hora', async () => {
+      await semearAcao(db, { quantas: 599, segundosAtras: 30 * 60 }) // na última hora, fora do último minuto
+      expect(await registrar(palco, toque())).toBe('ok') // a 600ª
+      expect(await registrar(palco, toque())).toBe('erro 54000')
+      expect(await contar('registro_acoes')).toBe(600)
+    })
+
+    test('e6-limite-por-episodio', async () => {
+      await criarEpisodioOutro()
+      await semearAcao(db, { episodio: ID_OUTRO, quantas: 60, segundosAtras: 30 }) // no último minuto, de outro episódio
+      expect(await registrar(palco, toque())).toBe('ok') // o limite é do episódio ativo
+    })
+
+    test('e6-trava-tomada', async () => {
+      expect(await travas('registrar_acao')).toBe(0)
+      await db.exec('savepoint trava')
+      expect(await registrar(palco, toque())).toBe('ok')
+      // A trava de transação de chave fixa fica até o fim da transação: prova só que existe (revisão 1, N6); a concorrência real
+      // não é provada no PGlite (conexão única).
+      expect(await travas('registrar_acao')).toBe(1)
+      expect(await travas('enviar_gesto')).toBe(0)
+      await db.exec('rollback to savepoint trava')
+      expect(await travas('registrar_acao')).toBe(0)
+    })
+
+    test('e6-trava-antes-da-contagem', async () => {
+      // pg_locks não mostra a ordem: ela é conferida no corpo instalado (pg_get_functiondef). A trava vem antes de toda leitura
+      // de registro_acoes (a consulta do gesto_id repetido e as duas contagens) e da gravação.
+      const corpo = await definicao(ASSINATURA_REGISTRAR)
+      const trava = corpo.indexOf(`pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('registrar_acao'))`)
+      const primeiraLeitura = corpo.indexOf('public.registro_acoes')
+      const repetido = corpo.indexOf('x.gesto_id = p_comando')
+      const contagem = corpo.indexOf('pg_catalog.count(*)')
+      expect([trava > 0, primeiraLeitura > 0, repetido > 0, contagem > 0]).toEqual([true, true, true, true])
+      expect([trava < primeiraLeitura, trava < repetido, trava < contagem]).toEqual([true, true, true])
+    })
+
+    test('e6-contagens-usam-o-indice', async () => {
+      // Os predicados da migração (com as variáveis), conferidos no texto dela.
+      const PREDICADOS = [
+        `x.episodio_id = p_episodio and x.criado_em > pg_catalog.now() - interval '1 minute'`,
+        `x.episodio_id = p_episodio and x.criado_em > pg_catalog.now() - interval '1 hour'`,
+        `r.episodio_id = p_episodio and (r.criado_em, r.id) < (coalesce(p_antes_em, 'infinity'::timestamptz), coalesce(p_antes_id, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)) order by r.criado_em desc, r.id desc limit p_limite`,
+        `r.topic = 'gestos:' || (select auth.uid())::text and r.extension = 'broadcast' and r.private and r.inserted_at > pg_catalog.timezone('utc', pg_catalog.now()) - interval '2 minutes'`,
+      ]
+      for (const p of PREDICADOS) expect(normal(migracaoDoRegistro())).toContain(normal(p))
+      // As mesmas consultas com os valores no lugar das variáveis (o plano custom que o PL/pgSQL usa).
+      await criarEpisodioOutro()
+      await semearAcao(db, { quantas: 50, segundosAtras: 30 })
+      await semearAcao(db, { episodio: ID_OUTRO, quantas: 50, segundosAtras: 30 })
+      await ligarGestos()
+      await publicar(novoComando(), 'Victory')
+      await db.query(
+        `insert into realtime.messages (topic, extension, event, private, payload) select 'estudio', 'broadcast', 'gesto', true, '{}'::jsonb from generate_series(1, 50)`)
+      const ep = `'${ID_EPISODIO}'::uuid`
+      const CONSULTAS: [string, string, RegExp][] = [
+        ['minuto', `select count(*) from public.registro_acoes x where x.episodio_id = ${ep} and x.criado_em > now() - interval '1 minute'`,
+          /Index Cond: \(\(episodio_id = '[^']+'::uuid\) AND \(criado_em > /],
+        ['hora', `select count(*) from public.registro_acoes x where x.episodio_id = ${ep} and x.criado_em > now() - interval '1 hour'`,
+          /Index Cond: \(\(episodio_id = '[^']+'::uuid\) AND \(criado_em > /],
+        ['primeira página', `select r.id from public.registro_acoes r where r.episodio_id = ${ep}
+          and (r.criado_em, r.id) < (coalesce(null::timestamptz, 'infinity'::timestamptz), coalesce(null::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
+          order by r.criado_em desc, r.id desc limit 50`, /Index Cond: \(\(episodio_id = '[^']+'::uuid\) AND \(ROW\(criado_em, id\) < ROW\(/],
+        ['página seguinte', `select r.id from public.registro_acoes r where r.episodio_id = ${ep}
+          and (r.criado_em, r.id) < (coalesce('2026-11-28 12:00:00+00'::timestamptz, 'infinity'::timestamptz), coalesce(${ep}, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
+          order by r.criado_em desc, r.id desc limit 50`, /Index Cond: \(\(episodio_id = '[^']+'::uuid\) AND \(ROW\(criado_em, id\) < ROW\(/],
+      ]
+      const filho = (await db.query<{ n: string }>(
+        `select c.relname as n from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'realtime.messages_replay_index'::regclass`)).rows
+      expect(filho).toHaveLength(1)
+      await db.query(`select set_config('enable_seqscan', 'off', true)`)
+      const plano = async (sql: string) => (await db.query<{ 'QUERY PLAN': string }>(`explain ${sql}`)).rows.map((l) => l['QUERY PLAN']).join('\n')
+      for (const [nome, sql, condicao] of CONSULTAS) {
+        const p = await plano(sql)
+        expect([nome, p.includes('registro_acoes_episodio_criado'), condicao.test(p), /\bSort\b/.test(p)]).toEqual([nome, true, true, false])
+      }
+      // O vínculo do gesto usa messages_replay_index (topic, inserted_at), como as contagens do enviar_gesto.
+      const vinculo = await plano(`select (r.payload ->> 'gesto') from realtime.messages r
+        where r.topic = '${TOPICO_PALCO}' and r.extension = 'broadcast' and r.private and r.inserted_at > timezone('utc', now()) - interval '2 minutes'
+          and r.event = 'gesto' and r.payload ->> 'gesto_id' = '${ID_EPISODIO}' and r.payload ->> 'dispositivo' = '${ID_CAMERA}'
+        order by r.inserted_at asc, r.id asc limit 1`)
+      expect([vinculo.includes(filho[0].n), /Index Cond: \(\(topic = 'gestos:[^']+'::text\) AND \(inserted_at > /.test(vinculo)]).toEqual([true, true])
+      await db.query(`select set_config('enable_seqscan', 'on', true)`)
+    })
+
+    // ----- leitura paginada só para membros (D5) -----
+
+    test.each(['palco', 'camera', 'obs_camera', 'estranho', 'solta', 'revogado', 'anon'])('e6-registro-so-membro: %s', async (nome) => {
+      await cadastrarSessoesExtras()
+      await semearAcao(db)
+      const r = await ler(sessao(nome))
+      if (nome === 'anon') expect(erro(r).message).toBe('permission denied for function registro_do_episodio')
+      else expect(codigoDoErro(erro(r))).toBe('42501')
+      expect(linhas(await ler(bia))).toHaveLength(1) // controle
+    })
+
+    test.each(['palco', 'camera', 'obs_camera'])('e6-dispositivo-nao-le-a-tabela: %s', async (nome) => {
+      await semearAcao(db)
+      const conta = 'select count(*)::int as n from public.registro_acoes'
+      expect(linhas(await comoSessao(db, sessao(nome), conta))).toEqual([{ n: 0 }])
+      expect(linhas(await comoSessao(db, bia, conta))).toEqual([{ n: 1 }]) // controle
+    })
+
+    test('e6-nomes-so-equipe', async () => {
+      await semearComNomes()
+      // Os papéis das sessões, como na semeadura de banco.ts (revisão 1, I3).
+      expect([await papel(bia), await papel(ana), await papel(adm)]).toEqual(['apresentadora', 'equipe', 'admin'])
+      const nomes = async (quem: Claims) => linhas(await ler(quem)).map((l) =>
+        [l.acao, l.cena_nome, l.som_rotulo, l.som_emoji, l.aviso_titulo, l.membro_nome, l.dispositivo_tipo, l.dispositivo_rotulo])
+      expect(await nomes(bia)).toEqual([
+        ['proximo_aviso', null, null, null, 'Aviso', null, null, null],
+        ['som', null, 'Som 1', '👏', null, null, null, null],
+        ['cena', 'Abertura', null, null, null, null, null, null],
+      ])
+      const daEquipe = [
+        ['proximo_aviso', null, null, null, 'Aviso', 'Bia', null, null],
+        ['som', null, 'Som 1', '👏', null, null, 'camera', 'Celular de gravação'],
+        ['cena', 'Abertura', null, null, null, 'Ana', null, null],
+      ]
+      expect(await nomes(ana)).toEqual(daEquipe)
+      expect(await nomes(adm)).toEqual(daEquipe)
+    })
+
+    test.each(['ana', 'bia', 'adm'])('e6-registro-igual-a-rls: %s', async (nome) => {
+      const quem = sessao(nome)!
+      await semearComNomes()
+      await semearAcao(db, { quantas: 4, segundosAtras: 10 }) // quatro no mesmo instante: o desempate é o id
+      await criarEpisodioOutro()
+      await semearAcao(db, { episodio: ID_OUTRO, quantas: 2 }) // de outro episódio: fora
+      const { lidas } = await lerTudo(quem, 3) // todas as páginas
+      expect(lidas).toHaveLength(7)
+      type Direta = { id: string; criado_em: Date; origem: string; acao: string; teste: boolean; cena_id: string | null; som_id: string | null
+        aviso_id: string | null; membro_id: string | null; dispositivo_id: string | null }
+      const diretas = linhas(await comoSessao<Direta>(db, quem, `select id, criado_em, origem::text as origem, acao::text as acao, teste, cena_id,
+        som_id, aviso_id, membro_id, dispositivo_id from public.registro_acoes where episodio_id = $1 order by criado_em desc, id desc`, [ID_EPISODIO]))
+      expect(lidas.map((l) => ({ id: l.id, criado_em: l.criado_em, origem: l.origem, acao: l.acao, teste: l.teste, cena_id: l.cena_id,
+        som_id: l.som_id, aviso_id: l.aviso_id, membro_id: l.membro_id, dispositivo_id: l.dispositivo_id }))).toEqual(diretas)
+      // Os nomes: os do select direto em cada tabela, com a RLS da sessão (sem a linha, nulo).
+      const mapa = async (sql: string) => new Map(linhas(await comoSessao<{ id: string; v: string[] }>(db, quem, sql)).map((l) => [l.id, l.v]))
+      const membros = await mapa('select id, array[nome] as v from public.membros')
+      const dispositivos = await mapa('select id, array[tipo::text, rotulo] as v from public.dispositivos')
+      const cenas = await mapa('select id, array[nome_exibicao] as v from public.cenas')
+      const sons = await mapa('select id, array[rotulo, emoji] as v from public.sons')
+      const avisos = await mapa('select id, array[titulo] as v from public.avisos')
+      const de = (m: Map<string, string[]>, id: string | null, n: number) => (id === null ? [...Array(n)].map(() => null) : m.get(id) ?? [...Array(n)].map(() => null))
+      for (const l of lidas) {
+        expect([l.id, l.membro_nome, l.dispositivo_tipo, l.dispositivo_rotulo, l.cena_nome, l.som_rotulo, l.som_emoji, l.aviso_titulo]).toEqual([
+          l.id, ...de(membros, l.membro_id, 1), ...de(dispositivos, l.dispositivo_id, 2), ...de(cenas, l.cena_id, 1), ...de(sons, l.som_id, 2),
+          ...de(avisos, l.aviso_id, 1),
+        ])
+      }
+    })
+
+    test('e6-pagina-e-cursor', async () => {
+      // 120 linhas: 44 em instantes distintos, 10 no mesmo instante (a fronteira da primeira página cai no meio delas) e 66 depois.
+      await db.query(
+        `insert into public.registro_acoes (episodio_id, origem, acao, dispositivo_id, criado_em)
+         select $1, 'toque', 'clipe', $2, now() - (case when g <= 44 then g when g <= 54 then 45 else g - 9 end) * interval '1 second'
+         from generate_series(1, 120) g`, [ID_EPISODIO, ID_PALCO])
+      const { paginas, lidas } = await lerTudo(ana, 50)
+      expect(paginas).toEqual([50, 50, 20])
+      expect(new Set(lidas.map((l) => l.id)).size).toBe(120) // nenhuma repetida nem perdida
+      const ordem = (await db.query<{ id: string }>('select id from public.registro_acoes order by criado_em desc, id desc')).rows.map((l) => l.id)
+      expect(lidas.map((l) => l.id)).toEqual(ordem) // criado_em desc, id desc
+      expect(lidas[49].cursor_em).toBe(lidas[50].cursor_em) // a fronteira caiu no grupo do mesmo instante
+      expect(new Set(lidas.slice(44, 54).map((l) => l.cursor_em)).size).toBe(1)
+    })
+
+    test('e6-limite-da-pagina', async () => {
+      await semearAcao(db, { quantas: 101 })
+      const casos: [string, unknown[]][] = [
+        ['p_limite 0', [ID_EPISODIO, null, null, 0]],
+        ['p_limite 101', [ID_EPISODIO, null, null, 101]],
+        ['p_limite nulo', [ID_EPISODIO, null, null, null]],
+        ['cursor só com p_antes_em', [ID_EPISODIO, '2026-11-28 12:00:00+00', null, 50]],
+        ['cursor só com p_antes_id', [ID_EPISODIO, null, ID_PALCO, 50]],
+        ['p_episodio nulo', [null, null, null, 50]],
+      ]
+      for (const [caso, p] of casos) expect([caso, codigoDoErro(erro(await comoSessao(db, ana, LE, p)))]).toEqual([caso, '22023'])
+      // Controles: as fronteiras 1 e 100 (LIMITE_DO_REGISTRO), com 101 linhas no episódio.
+      expect(linhas(await comoSessao(db, ana, LE, [ID_EPISODIO, null, null, 1]))).toHaveLength(1)
+      expect(linhas(await comoSessao(db, ana, LE, [ID_EPISODIO, null, null, 100]))).toHaveLength(100)
+    })
+
+    test('e6-funcao-que-libera-tudo-e-pega', async () => {
+      // O rpc:grants-check e o data-api:check não leem o corpo: uma função que esqueça uma conferência passa nos dois (limite N5);
+      // só os testes de banco a pegam. Sabotagem em memória, desfeita no rollback do teste.
+      await semearAcao(db)
+      await ligarGestos()
+      const g = novoComando() // nunca publicado
+      expect(codigoDoErro(erro(await ler(palco)))).toBe('42501') // controle
+      expect(await registrar(palco, doGesto(g))).toBe('erro 22023') // controle
+      const trocar = async (assinatura: string, trecho: string, novo: string) => {
+        const d = await definicao(assinatura)
+        expect(d).toContain(trecho)
+        await db.exec(d.replace(trecho, novo))
+      }
+      await trocar(ASSINATURA_LER, 'if v_papel is null then', 'if false then') // sem a conferência de papel
+      await trocar(ASSINATURA_REGISTRAR, 'if p_dispositivo is not null then', 'if false then') // sem o vínculo do gesto
+      expect(linhas(await ler(palco))).toHaveLength(1) // a leitura que e6-registro-so-membro nega
+      expect(await registrar(palco, doGesto(g))).toBe('ok') // o gesto que e6-gesto-sem-publicacao-negado nega
+    })
+
+    test('e6-palco-antigo-depois-da-migracao', async () => {
+      // O app da E5 aberto antes do deploy da E6 faz o insert direto (as colunas do adaptador): perde só a linha. O adaptador lança
+      // ErroDoAoVivo, o palco engole e a ação segue (prova da janela de deploy; revisão 1, N8).
+      const r = erro(await comoSessao(db, palco,
+        `insert into public.registro_acoes (episodio_id, origem, acao, cena_id, som_id, aviso_id, membro_id, teste) values ($1, 'toque', 'clipe', null, null, null, $2, true)`,
+        [ID_EPISODIO, UID_ANA]))
+      expect([codigoDoErro(r), r.message]).toEqual(['42501', negado('registro_acoes')])
+      expect(await contar('registro_acoes')).toBe(0)
     })
   })
 })
