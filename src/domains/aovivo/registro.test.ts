@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { LIMITE_DO_REGISTRO, MAXIMO_NA_TELA, TAMANHO_DA_PAGINA, cursorDepois, juntarEntradas, lerEntradaDoRegistro, type EntradaDoRegistro } from './registro'
+import { LIMITE_DO_REGISTRO, MAXIMO_NA_TELA, TAMANHO_DA_PAGINA, cursorDaLinha, cursorDepois, juntarEntradas, lerEntradaDoRegistro, type EntradaDoRegistro } from './registro'
 
 const ID = 'aa000000-0000-4000-8000-000000000001'
 const CENA = 'c0000000-0000-4000-8000-00000000000a'
@@ -232,5 +232,33 @@ describe('cursor e junção do registro (PLA-007, D5, D6)', () => {
   test('pagina-cabe-no-limite: TAMANHO_DA_PAGINA <= LIMITE_DO_REGISTRO; valores da D5/D6', () => {
     expect(TAMANHO_DA_PAGINA).toBeLessThanOrEqual(LIMITE_DO_REGISTRO)
     expect([TAMANHO_DA_PAGINA, LIMITE_DO_REGISTRO, MAXIMO_NA_TELA]).toEqual([50, 100, 500])
+  })
+})
+
+describe('cursor da linha crua (PLA-007, Tarefa 4; revisão da T2, I1)', () => {
+  test('cursor-da-linha-crua: só id e criado_em, mesmo com o resto fora da forma; o texto como veio', () => {
+    expect(cursorDaLinha(toque())).toEqual({ antesEm: CRIADO_EM, antesId: ID })
+    // o resto fora da forma (a linha que o leitor estrito descarta) não impede o cursor
+    expect(lerEntradaDoRegistro(toque({ origem: 'gesto', extra: 1 }))).toBeNull()
+    expect(cursorDaLinha(toque({ origem: 'gesto', extra: 1 }))).toEqual({ antesEm: CRIADO_EM, antesId: ID })
+    expect(cursorDaLinha({ id: ID, criado_em: '2026-11-28T19:00:00Z' })).toEqual({ antesEm: '2026-11-28T19:00:00Z', antesId: ID })
+  })
+
+  test.each<[string, unknown]>([
+    ['nulo', null],
+    ['texto', 'linha'],
+    ['lista', [ID, CRIADO_EM]],
+    ['sem id', { criado_em: CRIADO_EM }],
+    ['sem criado_em', { id: ID }],
+    ['id em maiúsculas', { id: ID.toUpperCase(), criado_em: CRIADO_EM }],
+    ['criado_em fora do ISO', { id: ID, criado_em: '28/11/2026 19:00' }],
+    ['criado_em impossível', { id: ID, criado_em: '2026-02-30T19:00:00Z' }],
+    ['criado_em número', { id: ID, criado_em: 1_764_356_400_000 }],
+    ['protótipo de classe', Object.assign(Object.create({ x: 1 }), { id: ID, criado_em: CRIADO_EM })],
+    ['herdado', Object.create({ id: ID, criado_em: CRIADO_EM })],
+    ['getter (nunca chamado)', Object.defineProperty({ criado_em: CRIADO_EM }, 'id', { get: () => ID, enumerable: true })],
+    ['Proxy que lança', new Proxy({}, { getOwnPropertyDescriptor: () => { throw new Error('x') } })],
+  ])('cursor-da-linha-crua: %s → null', (_nome, linha) => {
+    expect(cursorDaLinha(linha)).toBeNull()
   })
 })

@@ -350,7 +350,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     expect(sem.d.canal.presencas('estudio').at(-1)).toEqual({
       tipo: 'obs_palco',
       dispositivoId: DISPOSITIVO,
-      versao: 'local',
+      versao: 'abc1234', // a do build (`../versao`, simulada no fim do arquivo), nunca a da rota
       obs: { navegador: false, versaoDoPlugin: null, nivel: null, websocket: 'desligado', versaoObs: null, replayBuffer: null, gravando: null, cenasAusentes: null },
     })
     cleanup()
@@ -361,7 +361,7 @@ describe('/obs/palco no ar (D9, D10, D15, D16)', () => {
     expect(com.d.canal.presencas('estudio').at(-1)).toEqual({
       tipo: 'obs_palco',
       dispositivoId: DISPOSITIVO,
-      versao: 'local',
+      versao: 'abc1234', // a do build (`../versao`, simulada no fim do arquivo), nunca a da rota
       obs: { navegador: true, versaoDoPlugin: '2.24.0', nivel: 4, websocket: 'desligado', versaoObs: null, replayBuffer: true, gravando: true, cenasAusentes: null },
     })
   })
@@ -1243,3 +1243,26 @@ describe('/obs/palco: tópico de gestos (E5, Tarefa 7)', () => {
     expect(m.d.canal.abertos()).toEqual([])
   })
 })
+
+describe('/obs/palco: versão do build e cenas cadastradas (PLA-007, D7, D8; Tarefa 4)', () => {
+  test('palco-leva-versao-e-cenas-ausentes: o estado no ar com a versão do build; as cenas da carga contadas contra o OBS', async () => {
+    instalarObs({ nivel: 2 }) // READ_USER: getScenes permitido
+    const base = carga(EP, 'Ensaio geral')
+    const m = montar({ carga: { ...base, cenas: [...base.cenas, { id: novoId(), nomeExibicao: 'Abertura', nomeObs: 'Fechamento', ordem: 1 }] } })
+    await esperar()
+    // o OBS falso tem só "Abertura": pelo `nome_obs`, "Fechamento" falta (1); pelo nome de exibição ("Abertura" nas duas)
+    // seriam 0 — a rota passa os `nome_obs` (revisão I2); a versão é a do build, no estado e na presença
+    await vi.waitFor(() => expect(ultimoEstado(m)).toMatchObject({ versao: 'abc1234', obs: { cenasAusentes: 1 } }))
+    await vi.waitFor(() => expect(m.d.canal.presencas('estudio').at(-1)).toMatchObject({ versao: 'abc1234', obs: { cenasAusentes: 1 } }))
+  })
+
+  test('palco-sem-episodio-cenas-desconhecidas: sem carga, as cenas ausentes ficam null (desconhecido, nunca zero)', async () => {
+    instalarObs({ nivel: 4 })
+    const m = montar({ episodio: null })
+    await esperar()
+    await vi.waitFor(() => expect(m.d.canal.presencas('estudio').at(-1)).toMatchObject({ versao: 'abc1234', obs: { navegador: true, nivel: 4, cenasAusentes: null } }))
+  })
+})
+
+// E6 (Tarefa 4): uma versão de build diferente de `local`, para provar que a rota leva a da página (o `vi.mock` sobe para o topo)
+vi.mock('../versao', () => ({ VERSAO_DO_APP: 'abc1234' }))

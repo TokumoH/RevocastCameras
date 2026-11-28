@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ErroDoAoVivo } from '../../domains/aovivo/portas'
-import { criarRepositorioDoAoVivo, criarRepositorioDoPalco, traduzirErroDoAoVivo, VALIDADE_NO_PALCO_S } from './aoVivoSupabase'
+import { criarLeitorDoRegistro, criarRepositorioDoAoVivo, criarRepositorioDoPalco, traduzirErroDoAoVivo, VALIDADE_NO_PALCO_S } from './aoVivoSupabase'
 
 interface Resposta {
   data?: unknown
@@ -63,7 +63,7 @@ function criarFalso() {
   } as unknown as SupabaseClient
   return {
     repo: criarRepositorioDoAoVivo(cliente),
-    palco: criarRepositorioDoPalco(cliente),
+    palco: criarRepositorioDoPalco(cliente), registro: criarLeitorDoRegistro(cliente), // `registro`: E6 (Tarefa 4)
     tirar(): unknown[][] {
       const feitas = chamadas
       chamadas = []
@@ -324,25 +324,25 @@ describe('criarRepositorioDoPalco', () => {
     expect(await motivoDe(f.palco.urlDoArquivo(`som/${MIDIA}.mp3`))).toBe('outro')
   })
 
-  test('palco-registra', async () => {
+  test('registrar-por-rpc (PLA-007, D2; revisão 2, R1-I4): toque pela função, sem insert direto e sem teste', async () => {
     const f = criarFalso()
-    await f.palco.registrar({ episodioId: EP, comandoId: 'c1', origem: 'toque', acao: 'proximo_aviso', cenaId: null, somId: null, avisoId: 'a1', membroId: UID, teste: true })
-    expect(f.tirar()).toEqual([
-      ['from', 'registro_acoes'],
-      ['insert', { episodio_id: EP, origem: 'toque', acao: 'proximo_aviso', cena_id: null, som_id: null, aviso_id: 'a1', membro_id: UID, teste: true }],
-    ])
-    f.responder('registro_acoes', { error: { code: '42501', message: 'x' }, status: 403 })
-    expect(await motivoDe(f.palco.registrar({ episodioId: EP, comandoId: 'c2', origem: 'toque', acao: 'clipe', cenaId: null, somId: null, avisoId: null, membroId: UID, teste: false }))).toBe('negado')
+    await f.palco.registrar({ episodioId: EP, comandoId: CMD, origem: 'toque', acao: 'proximo_aviso', cenaId: null, somId: null, avisoId: MIDIA, membroId: UID })
+    const feitas = f.tirar()
+    expect(feitas).toEqual([['rpc', 'registrar_acao', { p_episodio: EP, p_comando: CMD, p_acao: 'proximo_aviso', p_cena: null, p_som: null, p_aviso: MIDIA, p_membro: UID, p_dispositivo: null }]])
+    // exatamente as 8 chaves da função; nenhum `from('registro_acoes')`, nenhum `teste` (o servidor decide pelo modo)
+    expect(Object.keys(feitas[0][2] as object).sort()).toEqual(['p_acao', 'p_aviso', 'p_cena', 'p_comando', 'p_dispositivo', 'p_episodio', 'p_membro', 'p_som'])
+    expect(JSON.stringify(feitas)).not.toMatch(/registro_acoes|teste|insert/)
   })
 
-  test('palco-registra-gesto (PLA-006, D6): um autor só, o dispositivo do servidor', async () => {
+  test('registrar-por-rpc (PLA-006, D6; PLA-007, D2): gesto com um autor só, o dispositivo do servidor', async () => {
     const f = criarFalso()
     const DISPOSITIVO = '0d000000-0000-4000-8000-0000000000d1'
-    await f.palco.registrar({ episodioId: EP, comandoId: 'g1', origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false })
-    expect(f.tirar()).toEqual([
-      ['from', 'registro_acoes'],
-      ['insert', { episodio_id: EP, origem: 'gesto', acao: 'clipe', cena_id: null, som_id: null, aviso_id: null, dispositivo_id: DISPOSITIVO, teste: false }],
-    ])
+    await f.palco.registrar({ episodioId: EP, comandoId: CMD, origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO })
+    // um objeto com as duas chaves de autor (programação errada) nunca passa as duas: o adaptador lê pela origem
+    await f.palco.registrar({ episodioId: EP, comandoId: CMD, origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, membroId: UID } as never)
+    const args = { p_episodio: EP, p_comando: CMD, p_acao: 'clipe', p_cena: null, p_som: null, p_aviso: null, p_membro: null, p_dispositivo: DISPOSITIVO }
+    expect(f.tirar()).toEqual([['rpc', 'registrar_acao', args], ['rpc', 'registrar_acao', args]])
+    expect(f.tirar()).toEqual([])
   })
 
   test('carregar-com-mapa-e-interruptor (PLA-006, D6; Tarefa 4)', async () => {
@@ -407,5 +407,148 @@ describe('criarRepositorioDoPalco', () => {
     f.responder('episodios', { error: { code: '', message: 'TimeoutError' }, status: 0 }, { error: { code: 'PGRST303', message: 'x' }, status: 401 })
     expect(await motivoDe(f.palco.gestosLigados(EP))).toBe('rede')
     expect(await motivoDe(f.palco.gestosLigados(EP))).toBe('sessao_expirada')
+  })
+})
+
+/*
+ * E6 (PLA-007, Tarefa 4): o registro pelas duas funções do banco. As constantes ficam aqui, no fim, para nenhuma âncora
+ * de registro antigo neste arquivo se deslocar; os testes de cima (`registrar-por-rpc`) só as leem quando rodam.
+ */
+import { TAMANHO_DA_PAGINA, lerEntradaDoRegistro } from '../../domains/aovivo/registro'
+
+const CMD = '2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a'
+const LINHA_ID = 'aa000000-0000-4000-8000-000000000001'
+/** O texto do PostgREST para `timestamptz`, com microssegundos: é ele (nunca um `Date`) que volta ao banco no cursor. */
+const CRIADO_EM = '2026-11-28T19:00:00.123456+00:00'
+
+/** Uma linha de `registro_do_episodio` (D5) como o PostgREST a devolve: toque de clipe da Ana, lido por `equipe`. */
+const linhaCrua = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: LINHA_ID,
+  criado_em: CRIADO_EM,
+  origem: 'toque',
+  acao: 'clipe',
+  teste: false,
+  cena_id: null,
+  cena_nome: null,
+  som_id: null,
+  som_rotulo: null,
+  som_emoji: null,
+  aviso_id: null,
+  aviso_titulo: null,
+  membro_id: UID,
+  membro_nome: 'Ana',
+  dispositivo_id: null,
+  dispositivo_tipo: null,
+  dispositivo_rotulo: null,
+  ...extra,
+})
+
+/** `n` linhas cruas válidas, da mais nova para a mais antiga (ids e instantes distintos, como o banco ordena). */
+const linhasCruas = (n: number): Record<string, unknown>[] =>
+  Array.from({ length: n }, (_, i) =>
+    linhaCrua({ id: `aa000000-0000-4000-8000-${String(n - i).padStart(12, '0')}`, criado_em: `2026-11-28T19:${String(59 - (i % 60)).padStart(2, '0')}:00.${String(100000 + i)}+00:00` }),
+  )
+
+describe('registro pelas funções do banco (PLA-007, D2, D5; Tarefa 4)', () => {
+  test.each([
+    ['42501', 'negado', 403],
+    ['55000', 'estado_invalido', 400],
+    ['22023', 'invalido', 400],
+    ['54000', 'limite', 400],
+  ])('registrar-erros: %s → %s, sem a mensagem do servidor', async (code, motivo, status) => {
+    const f = criarFalso()
+    const SEGREDO = 'detalhe interno do servidor: p_membro=a0000000 linha 42'
+    f.responder('registrar_acao', { error: { code, message: SEGREDO, details: SEGREDO, hint: SEGREDO }, status })
+    let erro: unknown = null
+    try {
+      await f.palco.registrar({ episodioId: EP, comandoId: CMD, origem: 'toque', acao: 'clipe', cenaId: null, somId: null, avisoId: null, membroId: UID })
+    } catch (e) {
+      erro = e
+    }
+    expect(erro).toBeInstanceOf(ErroDoAoVivo)
+    expect((erro as ErroDoAoVivo).motivo).toBe(motivo)
+    // a mensagem leva só o motivo fixo: nada do texto do servidor sai do adaptador
+    expect((erro as ErroDoAoVivo).message).toBe(`Erro do ao vivo: ${motivo}`)
+    expect(JSON.stringify(erro, Object.getOwnPropertyNames(erro))).not.toContain('detalhe interno')
+  })
+
+  test('registrar-por-rpc: toque com as duas chaves de autor manda só o membro (revisão da T4, N1)', async () => {
+    const f = criarFalso()
+    const DISPOSITIVO = '0d000000-0000-4000-8000-0000000000d1'
+    await f.palco.registrar({ episodioId: EP, comandoId: CMD, origem: 'toque', acao: 'clipe', cenaId: null, somId: null, avisoId: null, membroId: UID, dispositivoId: DISPOSITIVO } as never)
+    expect(f.tirar()).toEqual([['rpc', 'registrar_acao', { p_episodio: EP, p_comando: CMD, p_acao: 'clipe', p_cena: null, p_som: null, p_aviso: null, p_membro: UID, p_dispositivo: null }]])
+  })
+
+  test('registrar-erros: rede (status 0, sem código) → rede', async () => {
+    const f = criarFalso()
+    f.responder('registrar_acao', { error: { code: '', message: 'TypeError: Failed to fetch' }, status: 0 })
+    expect(await motivoDe(f.palco.registrar({ episodioId: EP, comandoId: CMD, origem: 'toque', acao: 'clipe', cenaId: null, somId: null, avisoId: null, membroId: UID }))).toBe('rede')
+  })
+
+  test('pagina-do-registro: a função com o cursor em texto e as linhas pelo leitor do domínio', async () => {
+    const f = criarFalso()
+    const outra = linhaCrua({ id: 'aa000000-0000-4000-8000-000000000000', criado_em: '2026-11-28T18:59:59.999999+00:00' })
+    f.responder('registro_do_episodio', { data: [linhaCrua(), outra] })
+    const primeira = await f.registro.pagina(EP, null)
+    expect(f.tirar()).toEqual([['rpc', 'registro_do_episodio', { p_episodio: EP, p_antes_em: null, p_antes_id: null, p_limite: TAMANHO_DA_PAGINA }]])
+    expect(primeira.entradas).toEqual([lerEntradaDoRegistro(linhaCrua()), lerEntradaDoRegistro(outra)])
+    expect(primeira.entradas.map((e) => e.autor)).toEqual([{ tipo: 'membro', nome: 'Ana' }, { tipo: 'membro', nome: 'Ana' }])
+    // o cursor é o texto que o PostgREST devolveu, com os microssegundos (nunca um Date); 2 de 50 → não cheia
+    expect(primeira.cursor).toEqual({ antesEm: '2026-11-28T18:59:59.999999+00:00', antesId: 'aa000000-0000-4000-8000-000000000000' })
+    expect(primeira.cheia).toBe(false)
+
+    // a página seguinte manda o cursor exatamente como veio
+    f.responder('registro_do_episodio', { data: [] })
+    const fim = await f.registro.pagina(EP, primeira.cursor)
+    expect(f.tirar()).toEqual([
+      ['rpc', 'registro_do_episodio', { p_episodio: EP, p_antes_em: '2026-11-28T18:59:59.999999+00:00', p_antes_id: 'aa000000-0000-4000-8000-000000000000', p_limite: TAMANHO_DA_PAGINA }],
+    ])
+    expect(fim).toEqual({ entradas: [], cursor: null, cheia: false })
+
+    // linha inválida descartada, as outras ficam (a ordem do banco é mantida)
+    f.responder('registro_do_episodio', { data: [linhaCrua({ origem: 'gesto' }), linhaCrua(), linhaCrua({ extra: 1 }), outra] })
+    expect((await f.registro.pagina(EP, null)).entradas).toEqual([lerEntradaDoRegistro(linhaCrua()), lerEntradaDoRegistro(outra)])
+
+    // resposta que não é lista → outro (nunca "vazio"); erros pelo motivo fixo
+    for (const data of [null, {}, 'linhas', 7]) {
+      f.responder('registro_do_episodio', { data })
+      expect(await motivoDe(f.registro.pagina(EP, null))).toBe('outro')
+    }
+    f.responder('registro_do_episodio', { error: { code: '42501', message: 'x' }, status: 403 }, { error: { code: '22023', message: 'x' }, status: 400 }, { error: { code: '', message: 'x' }, status: 0 })
+    expect(await motivoDe(f.registro.pagina(EP, null))).toBe('negado')
+    expect(await motivoDe(f.registro.pagina(EP, null))).toBe('invalido')
+    expect(await motivoDe(f.registro.pagina(EP, null))).toBe('rede')
+  })
+
+  test('pagina-com-linha-descartada (revisão da T2, I1): o cursor sai da última linha crua e cheia conta as cruas', async () => {
+    const f = criarFalso()
+    const cruas = linhasCruas(TAMANHO_DA_PAGINA)
+    const ultima = cruas[TAMANHO_DA_PAGINA - 1]
+    // a 50ª fora da forma (origem trocada): é descartada, mas o cursor avança até ela e a página continua cheia
+    cruas[TAMANHO_DA_PAGINA - 1] = { ...ultima, origem: 'gesto' }
+    f.responder('registro_do_episodio', { data: cruas })
+    const p = await f.registro.pagina(EP, null)
+    expect(p.entradas).toHaveLength(TAMANHO_DA_PAGINA - 1)
+    expect(p.cursor).toEqual({ antesEm: ultima.criado_em, antesId: ultima.id })
+    expect(p.cheia).toBe(true)
+
+    // a página inteira fora da forma: nenhuma entrada, mas o cursor e o "cheia" continuam (nada escondido)
+    f.responder('registro_do_episodio', { data: linhasCruas(TAMANHO_DA_PAGINA).map((l) => ({ ...l, acao: 'nenhuma' })) })
+    const toda = await f.registro.pagina(EP, null)
+    expect(toda.entradas).toEqual([])
+    expect(toda.cheia).toBe(true)
+    expect(toda.cursor).not.toBeNull()
+
+    // a última crua sem id ou instante legível: o cursor volta para a última que tem os dois (nunca pula linhas)
+    const semCursor = linhasCruas(3)
+    semCursor[2] = { ...semCursor[2], criado_em: '28/11/2026' }
+    f.responder('registro_do_episodio', { data: [...semCursor, null, { id: 'x' }] })
+    const recuada = await f.registro.pagina(EP, null)
+    expect(recuada.entradas).toHaveLength(2)
+    expect(recuada.cursor).toEqual({ antesEm: semCursor[1].criado_em, antesId: semCursor[1].id })
+    expect(recuada.cheia).toBe(false)
+    // só linhas sem cursor → null
+    f.responder('registro_do_episodio', { data: [null, { id: LINHA_ID }] })
+    expect(await f.registro.pagina(EP, null)).toEqual({ entradas: [], cursor: null, cheia: false })
   })
 })

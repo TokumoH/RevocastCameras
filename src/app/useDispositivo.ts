@@ -9,6 +9,7 @@ import { ErroDeConfiguracao } from '../shared/infra/configuracao'
 import { REABRIR_CANAIS_MS } from './canais'
 import type { Dependencias } from './dependencias'
 import type { ServicosDoDispositivo } from './servicos'
+import { VERSAO_DO_APP } from './versao'
 
 /** Estado da rota de dispositivo na tela: o do domínio, mais a avaliação em curso e a configuração ausente. */
 export type EstadoDaRotaDeDispositivo = EstadoDoDispositivo | { tipo: 'carregando' } | { tipo: 'configuracao'; variavel: string }
@@ -117,7 +118,7 @@ export interface OpcoesDoEstudio {
   tipo: TipoDeDispositivo
   dispositivo: DispositivoPareado
   servicos: ServicosDoDispositivo
-  /** Corpo da presença em `estudio` (D14), lido a cada marcação (desde a E5, com `gestosNaPresenca` nas rotas do vídeo). */
+  /** Corpo da presença em `estudio` (D14), lido a cada marcação (desde a E5, com `gestosNaPresenca` nas rotas do vídeo; desde a E6, com a `versao` do build, `comVersaoDoApp`). */
   presenca(): PresencaNoEstudio
   /**
    * Janela mínima entre duas marcações pedidas por `atualizarPresenca` (D13 do PLA-005; F1: 5 chamadas de presença por
@@ -175,7 +176,7 @@ export function acompanharEstudio(o: OpcoesDoEstudio): { atualizarPresenca(): vo
 
   /** Marca a presença (`sempre`: canal novo, mesmo com o corpo igual) e abre a janela da D13. */
   function marcar(c: CanalDoEstudio, sempre: boolean): void {
-    const p = o.presenca()
+    const p = comVersaoDoApp(o.presenca())
     const texto = JSON.stringify(p)
     if (!sempre && texto === marcada) return
     marcada = texto
@@ -274,4 +275,13 @@ export function acompanharEstudio(o: OpcoesDoEstudio): { atualizarPresenca(): vo
       fecharCanais()
     },
   }
+}
+
+/**
+ * A presença de um aparelho com a versão do build **desta página** (PLA-007, D7; Tarefa 4): `acompanharEstudio` marca sempre
+ * por aqui, então as três rotas de dispositivo levam a versão real sem cada uma lembrar dela (a `versao` que a rota põe é
+ * trocada). Objeto novo; a presença de membro (que não tem versão) volta como está.
+ */
+export function comVersaoDoApp(p: PresencaNoEstudio): PresencaNoEstudio {
+  return p.tipo === 'membro' ? p : { ...p, versao: VERSAO_DO_APP }
 }

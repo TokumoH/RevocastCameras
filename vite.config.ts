@@ -27,8 +27,23 @@ function licencasNoDeploy(): Plugin {
   }
 }
 
+/**
+ * A versão do app (PLA-007, D7, F3): os 7 primeiros caracteres de `VERCEL_GIT_COMMIT_SHA` (a variável de sistema da
+ * Vercel, 40 hexadecimais minúsculos; pública, o hash está no repositório); fora da Vercel, ou fora da forma, `local`.
+ * Nenhuma outra variável do ambiente entra. Testes: `versao-do-build` (`src/app/implantacao.test.ts`).
+ */
+export function versaoDoBuild(env: Record<string, string | undefined>): string {
+  const sha = env.VERCEL_GIT_COMMIT_SHA
+  return typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha) ? sha.slice(0, 7) : 'local'
+}
+
 export default defineConfig({
   plugins: [react(), licencasNoDeploy()],
+  // A versão embutida no build como `__VERSAO_DO_APP__` (lida por `src/app/versao.ts`). O ambiente do Node vem pelo
+  // `globalThis`, com `?.`: o tsconfig não carrega os tipos do Node (revisão 1, I8), como em `licencasNoDeploy`.
+  define: {
+    __VERSAO_DO_APP__: JSON.stringify(versaoDoBuild((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {})),
+  },
   // Workers em formato ES (o padrão do Vite 8.3.5 é 'iife'): o worker do reconhecedor de gestos é de módulo e carrega
   // o vision_wasm_module_internal.js por import() (PLA-006, D9 e revisão 1, N6; VER-062).
   worker: { format: 'es' },

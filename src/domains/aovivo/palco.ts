@@ -1,5 +1,6 @@
 import { INTERVALO_DO_SERVIDOR_MS, ehGesto, type GestoRecebido } from '../captura/gestos'
 import type { Gesto } from '../preparacao/gestos'
+import type { Versao } from './checklist'
 import { comandoDoGesto, linhaDoRegistro, resolverComando, type AcaoNoObs, type MotivoDaRecusa } from './comandos'
 import { UUID, lerComando, lerEstadoNoAr, type Comando, type EstadoNoAr, type MotivoDoResultado, type ResultadoDoComando, type Revogados } from './mensagens'
 import { ErroDoAoVivo, type CanalDeGestosDoPalco, type CanalDoControle, type CanalDoEstado, type ExecutorDeAcoes, type RepositorioDoPalco } from './portas'
@@ -55,6 +56,8 @@ export interface DependenciasDoPalco {
   agendarRepeticao(f: () => void, ms: number): () => void
   /** Relógio de `avisoAte` (ms desde 1970); padrão `Date.now`. */
   agora?: () => number
+  /** A versão do app desta página (`VERSAO_DO_APP`, PLA-007, D7), publicada no estado no ar; padrão `local`. */
+  versao?: Versao
 }
 
 /** Ações que demoram de propósito (o clipe espera 5 s): o estado mostra `pendente` antes de esperar. */
@@ -175,7 +178,7 @@ export function criarPalco(d: DependenciasDoPalco): {
     ultimo: null,
     obs: d.executor.situacao(),
     gestosLigados: d.dados.episodio.gestosLigados === true,
-    versao: 'local', // valor neutro até a Tarefa 4 da E6, que traz a versão do build (PLA-007, D7)
+    versao: d.versao ?? 'local', // a versão do build que a rota dá (PLA-007, D7; Tarefa 4)
   }
 
   /**
@@ -311,7 +314,7 @@ export function criarPalco(d: DependenciasDoPalco): {
     anotar(c, r.resultado, r.motivo, autoria)
     if (r.resultado === 'ok') {
       const autor = autoria.origem === 'toque' ? { origem: 'toque' as const, membroId: autoria.membroId } : { origem: 'gesto' as const, dispositivoId: autoria.dispositivoId }
-      const linha = linhaDoRegistro(c, acao, { episodioId: d.episodio.id, modo: d.episodio.modo, autor })
+      const linha = linhaDoRegistro(c, acao, { episodioId: d.episodio.id, autor })
       // PLA-007, D2 (revisão 2, R1-I3; revisão 3, R2-I1): o banco recusa (`invalido`) a linha de gesto cuja ação não é a do
       // mapa dele; o palco só relê as listas com o mapa (`reler()`: uma por vez, no máximo uma a cada 5 s), sem repetir a linha
       d.repo.registrar(linha).catch((e: unknown) => {

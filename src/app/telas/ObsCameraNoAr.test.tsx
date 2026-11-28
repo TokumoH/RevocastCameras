@@ -576,7 +576,7 @@ describe('/obs/camera: só o vídeo na Fonte do OBS (PLA-005, D5, D8, D10)', () 
   test('presenca-obs-camera', async () => {
     const m = montar()
     await esperar()
-    const presenca = (estado: EstadoDoVideo) => ({ tipo: 'obs_camera', dispositivoId: DISPOSITIVO, versao: 'local', obs: null, video: { estado, telaLigada: null, bateria: null } })
+    const presenca = (estado: EstadoDoVideo) => ({ tipo: 'obs_camera', dispositivoId: DISPOSITIVO, versao: 'abc1234', obs: null, video: { estado, telaLigada: null, bateria: null } })
     expect(m.d.canal.presencas('estudio')).toEqual([presenca('aguardando_episodio')])
     await esperar(PRESENCA_MINIMA_MS)
     expect(m.d.canal.presencas('estudio')).toEqual([presenca('aguardando_episodio'), presenca('aguardando_par')])
@@ -906,3 +906,7 @@ describe('/obs/camera: gestos no computador (PLA-006, D5, D8, D11, D12; Tarefa 8
     expect(vivos(m)).toBe(1)
   })
 })
+
+// E6 (Tarefa 4, revisão I1): a versão do build simulada (o `vi.mock` sobe para o topo), para o teste não depender de
+// `VERCEL_GIT_COMMIT_SHA` no ambiente e provar que a rota leva a versão da página, não a que ela escreve na presença
+vi.mock('../versao', () => ({ VERSAO_DO_APP: 'abc1234' }))

@@ -44,6 +44,11 @@ export interface DependenciasDoExecutor {
    * Nunca a senha.
    */
   estadoDoWebsocket?: EstadoForaDoAr | (() => EstadoForaDoAr)
+  /**
+   * Os `nome_obs` das cenas que o palco carregou (PLA-007, D8; Tarefa 4), lidos a cada `atualizarSituacao`; `null` = sem
+   * carga (nenhum episódio), e então `cenasAusentes` fica desconhecido.
+   */
+  cenasCadastradas(): readonly string[] | null
 }
 
 const ok = (): Resposta => ({ resultado: 'ok', motivo: null })
@@ -65,12 +70,13 @@ const falhou = (motivo: MotivoDoResultado | null): Resposta => ({ resultado: 'fa
 export function criarExecutorObs(d: DependenciasDoExecutor): ExecutorObs {
   let clipePendente = false
   let parado = false
-  const lido: { nivel: number | null; replayBuffer: boolean | null; gravando: boolean | null; versaoObs: string | null; cena: string | null } = {
+  const lido: { nivel: number | null; replayBuffer: boolean | null; gravando: boolean | null; versaoObs: string | null; cena: string | null; cenasAusentes: number | null } = {
     nivel: null,
     replayBuffer: null,
     gravando: null,
     versaoObs: null,
     cena: null,
+    cenasAusentes: null, // E6 (PLA-007, D8): lido só em `atualizarSituacao`, nunca a cada `situacao()`
   }
 
   async function lerNivel(): Promise<number | null> {
@@ -148,7 +154,7 @@ export function criarExecutorObs(d: DependenciasDoExecutor): ExecutorObs {
       versaoObs: wsConectado() ? lido.versaoObs : null,
       replayBuffer: navegador ? lido.replayBuffer : null,
       gravando: navegador ? lido.gravando : null,
-      cenasAusentes: null, // valor neutro até a Tarefa 4 da E6, que compara as cenas com o OBS (PLA-007, D8)
+      cenasAusentes: navegador ? lido.cenasAusentes : null, // E6 (PLA-007, D8): a última contagem de `atualizarSituacao`
     }
   }
 
@@ -181,7 +187,9 @@ export function criarExecutorObs(d: DependenciasDoExecutor): ExecutorObs {
         else lido.replayBuffer = lido.gravando = null
         // getCurrentScene exige READ_USER: abaixo dele (ou desconhecido), a cena fica "não se sabe"
         lido.cena = permite(nivel, NIVEL_DE_CONTROLE.READ_USER) ? await d.obs.cenaAtual() : null
-      } else lido.cena = null
+        // getScenes também exige READ_USER (E6, PLA-007, D8): abaixo dele, as cenas ausentes ficam "não se sabe"
+        lido.cenasAusentes = permite(nivel, NIVEL_DE_CONTROLE.READ_USER) ? contarAusentes(d.cenasCadastradas(), await d.obs.cenas()) : null
+      } else lido.cena = lido.cenasAusentes = null
       lido.versaoObs = d.ws !== null && wsConectado() ? await d.ws.versao() : null
       return situacao()
     },
@@ -189,4 +197,14 @@ export function criarExecutorObs(d: DependenciasDoExecutor): ExecutorObs {
       parado = true
     },
   }
+}
+
+/**
+ * Quantas cenas cadastradas (os `nome_obs` distintos do palco) o OBS não tem pelo nome exato (PLA-007, D8); a cena a mais
+ * no OBS não conta. Qualquer lista desconhecida (`null`) → `null`, nunca "zero ausentes".
+ */
+function contarAusentes(cadastradas: readonly string[] | null, doObs: readonly string[] | null): number | null {
+  if (cadastradas === null || doObs === null) return null
+  const noObs = new Set(doObs)
+  return [...new Set(cadastradas)].filter((nome) => !noObs.has(nome)).length
 }

@@ -77,7 +77,7 @@ describe('painel com abas (D8)', () => {
     // o painel abre o `estudio` uma vez (presença de membro), mantém aberto ao trocar de aba e, com `fechado`
     // ou `negado`, chama `reavaliar()` e reabre em 5 s, como o `useAoVivo` (D15, N3, I-A)
     const canal = criarCanalFalso()
-    const aoVivo: ServicosDeAoVivo = { repo: aoVivoVazio().repo, canais: canal.canais }
+    const aoVivo: ServicosDeAoVivo = { repo: aoVivoVazio().repo, canais: canal.canais, registro: aoVivoVazio().registro }
     const obterAoVivo = vi.fn(() => aoVivo)
     const { f } = await abrirPainel('equipe', { obterAoVivo }) // `findByRole` precisa do relógio de verdade
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -136,7 +136,7 @@ describe('painel com abas (D8)', () => {
       papel: 'equipe',
       permitidos: [{ email: 'adm@revocast.test', papel: 'equipe', criadoPor: null }],
     })
-    const tela = render(<App caminho="/painel" dependencias={f.dependencias({ obterAoVivo: () => ({ repo, canais: canal.canais }), obterPreparacao: () => preparacao.servicos })} />)
+    const tela = render(<App caminho="/painel" dependencias={f.dependencias({ obterAoVivo: () => ({ repo, canais: canal.canais, registro: aoVivoVazio().registro }), obterPreparacao: () => preparacao.servicos })} />)
     await screen.findByRole('tablist')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     await esperar()
@@ -191,7 +191,7 @@ describe('painel com abas (D8)', () => {
       papel: 'equipe',
       permitidos: [{ email: 'adm@revocast.test', papel: 'equipe', criadoPor: null }],
     })
-    render(<App caminho="/painel" dependencias={f.dependencias({ obterAoVivo: () => ({ repo, canais: canal.canais }), obterPreparacao: () => preparacao.servicos })} />)
+    render(<App caminho="/painel" dependencias={f.dependencias({ obterAoVivo: () => ({ repo, canais: canal.canais, registro: aoVivoVazio().registro }), obterPreparacao: () => preparacao.servicos })} />)
     await screen.findByRole('tablist')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     await esperar()
@@ -230,7 +230,7 @@ describe('painel com abas (D8)', () => {
       papel: 'admin',
       permitidos: [{ email: 'adm@revocast.test', papel: 'admin', criadoPor: null }],
     })
-    render(<App caminho="/painel" dependencias={f.dependencias({ obterAoVivo: () => ({ repo, canais: canal.canais }), obterPreparacao: () => preparacao.servicos })} />)
+    render(<App caminho="/painel" dependencias={f.dependencias({ obterAoVivo: () => ({ repo, canais: canal.canais, registro: aoVivoVazio().registro }), obterPreparacao: () => preparacao.servicos })} />)
     await screen.findByRole('tablist')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     await esperar()
@@ -256,7 +256,7 @@ describe('painel com abas (D8)', () => {
     const ANA = 'a1b2c3d4-0000-4000-8000-0000000000a1'
     const BIA = 'a1b2c3d4-0000-4000-8000-0000000000b1'
     const canal = criarCanalFalso()
-    const aoVivo: ServicosDeAoVivo = { repo: aoVivoVazio().repo, canais: canal.canais }
+    const aoVivo: ServicosDeAoVivo = { repo: aoVivoVazio().repo, canais: canal.canais, registro: aoVivoVazio().registro }
     const f = criarFalsos({
       usuario: usuarioGoogle('adm@revocast.test', ADM),
       papel: 'admin',
@@ -310,7 +310,7 @@ describe('painel com abas (D8)', () => {
       ...aoVivoVazio().repo,
       criarCodigo: async () => ({ dispositivoId: 'd0000000-0000-4000-8000-000000000002', codigo: CODIGO, expiraEm: new Date(Date.now() + 120_000).toISOString() }),
     }
-    const aoVivo: ServicosDeAoVivo = { repo, canais: criarCanalFalso().canais }
+    const aoVivo: ServicosDeAoVivo = { repo, canais: criarCanalFalso().canais, registro: aoVivoVazio().registro }
     const abrirLinkDoPalco = async () => {
       await abrirPainel('equipe', { obterAoVivo: () => aoVivo })
       fireEvent.click(screen.getByRole('tab', { name: 'Ao vivo' }))

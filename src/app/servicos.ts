@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { TipoDeDispositivo } from '../domains/acesso/dispositivos'
 import type { ServicosDeMembro } from '../domains/acesso/portas'
 import type { ServicoDeDispositivo } from '../domains/acesso/portasDeDispositivo'
-import type { FabricaDeCanais, FabricaDeCanaisDeGestosDoPalco, RepositorioDoAoVivo, RepositorioDoPalco } from '../domains/aovivo/portas'
+import type { FabricaDeCanais, FabricaDeCanaisDeGestosDoPalco, LeitorDoRegistro, RepositorioDoAoVivo, RepositorioDoPalco } from '../domains/aovivo/portas'
 import type {
   CameraDoAparelho,
   FabricaDeCanaisDeGestos,
@@ -16,7 +16,7 @@ import type {
 } from '../domains/captura/portas'
 import type { ServicosDePreparacao } from '../domains/preparacao/portas'
 import { criarAutenticacaoSupabase, criarRepositorioDeAcessoSupabase } from '../shared/infra/acessoSupabase'
-import { criarRepositorioDoAoVivo, criarRepositorioDoPalco } from '../shared/infra/aoVivoSupabase'
+import { criarLeitorDoRegistro, criarRepositorioDoAoVivo, criarRepositorioDoPalco } from '../shared/infra/aoVivoSupabase'
 import { criarArmazenamentoSupabase } from '../shared/infra/armazenamentoSupabase'
 import { criarCameraDoAparelho, criarManterTelaLigada, lerBateria } from '../shared/infra/cameraNavegador'
 import { criarFabricaDeCanais } from '../shared/infra/canalSupabase'
@@ -104,6 +104,8 @@ export interface ServicosDeAoVivo {
   repo: RepositorioDoAoVivo
   /** A fábrica de canais do usuário da sessão; a mesma a cada chamada com o mesmo usuário (I3). */
   canais: (usuarioId: string) => FabricaDeCanais
+  /** O registro de ações (PLA-007, D5; Tarefa 4): `registro_do_episodio`, em páginas, sobre o mesmo cliente de membro. */
+  registro: LeitorDoRegistro
 }
 
 /** O aparelho da rota de dispositivo (PLA-005, D7, D13): câmera, tela ligada e bateria, sobre as APIs do navegador. */
@@ -169,7 +171,7 @@ let aoVivo: ServicosDeAoVivo | null = null
 export function obterServicosDeAoVivo(): ServicosDeAoVivo {
   if (aoVivo === null) {
     const { cliente } = obterBase()
-    aoVivo = { repo: criarRepositorioDoAoVivo(cliente), canais: canaisPorUsuario(cliente) }
+    aoVivo = { repo: criarRepositorioDoAoVivo(cliente), canais: canaisPorUsuario(cliente), registro: criarLeitorDoRegistro(cliente) }
   }
   return aoVivo
 }

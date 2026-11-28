@@ -11,6 +11,7 @@ import type { ServicosDoDispositivo } from '../servicos'
 import { esperaDaReabertura, REABRIR_CANAIS_MS } from '../canais'
 import { acompanharEstudio } from '../useDispositivo'
 import type { DispositivoPareado } from '../useDispositivo'
+import { VERSAO_DO_APP } from '../versao'
 import type { GuardaDaRota } from './TelaDeDispositivo'
 
 /** `SELO_VISIVEL_MS` (5 s, D16) e `SITUACAO_A_CADA_MS` (15 s) moram em `domains/obs/saida.ts` desde o VER-053 (a guarda é a mesma no `/obs/camera`). */
@@ -294,6 +295,8 @@ export function PalcoNoAr({
         agendar: (f, ms) => {
           agendar(f, ms)
         },
+        // E6 (PLA-007, D8): os `nome_obs` das cenas da sessão no ar (relidas com as listas); sem sessão, desconhecido
+        cenasCadastradas: () => (sessao === null ? null : sessao.dados.cenas.map((c) => c.nomeObs)),
       })
     }
 
@@ -388,6 +391,7 @@ export function PalcoNoAr({
         meuUsuario: dispositivo.usuarioId,
         agendarRepeticao: repetir,
         recarregarDados: () => (criada === null ? Promise.resolve(null) : recarregarDados(criada)),
+        versao: VERSAO_DO_APP, // PLA-007, D7: a versão do build no estado no ar
       })
       const s: Sessao = { episodio, dados, canal, canalDoEstado, canalDeGestos, executor, palco, soltar: [] }
       criada = s
@@ -595,7 +599,7 @@ export function PalcoNoAr({
       tipo: 'obs_palco',
       dispositivo,
       servicos,
-      presenca: () => ({ tipo: 'obs_palco', dispositivoId: dispositivo.id, versao: 'local', obs: atual().situacao() }),
+      presenca: () => ({ tipo: 'obs_palco', dispositivoId: dispositivo.id, versao: VERSAO_DO_APP, obs: atual().situacao() }),
       // a janela de 10 s da presença (D13 do PLA-005) é da situação do vídeo; o palco já só remarca quando a situação
       // do OBS muda (`situacaoPublicada`) e segue como na E3, marcando na hora (VER-052)
       presencaMinimaMs: 0,

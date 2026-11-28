@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import configuracaoDoVite, { LICENCAS_NO_DEPLOY } from '../../vite.config'
+import configuracaoDoVite, { LICENCAS_NO_DEPLOY, versaoDoBuild } from '../../vite.config'
 import { lerArquivoDoRepositorio } from './lerArquivoDoRepositorio'
 
 /**
@@ -130,5 +130,44 @@ describe('build e deploy (VER-062)', () => {
       expect(fonte.length).toBeGreaterThan(0)
       expect(new TextDecoder().decode(emitidos[i].source as Uint8Array)).toBe(fonte)
     }
+  })
+})
+
+describe('versão do build (PLA-007, D7, F3; revisão 1, I8; Tarefa 4)', () => {
+  const SHA = '0123456789abcdef0123456789abcdef01234567'
+
+  test('versao-do-build: os 7 primeiros do VERCEL_GIT_COMMIT_SHA; fora da Vercel ou fora da forma, local', () => {
+    expect(versaoDoBuild({})).toBe('local')
+    expect(versaoDoBuild({ VERCEL_GIT_COMMIT_SHA: SHA })).toBe('0123456')
+    // fora da forma (vazio, curto, longo, maiúsculas, com espaço, não hexadecimal, indefinido) → local, nunca o texto cru
+    for (const v of ['', '0123456', `${SHA}0`, SHA.toUpperCase(), ` ${SHA}`, `${SHA}\n`, 'g'.repeat(40), undefined])
+      expect(versaoDoBuild({ VERCEL_GIT_COMMIT_SHA: v }), String(v)).toBe('local')
+    // só a variável de sistema da Vercel (F3): nenhuma outra variável do ambiente entra
+    expect(versaoDoBuild({ GITHUB_SHA: SHA, VITE_VERSAO: '0123456' })).toBe('local')
+  })
+
+  test('versao-do-build: o define embute a versão como texto JSON, a partir do ambiente lido sem process.env direto', async () => {
+    // o `export default` é o objeto (nunca a forma de função do defineConfig)
+    expect(typeof configuracaoDoVite).toBe('object')
+    const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}
+    expect(configuracaoDoVite.define).toEqual({ __VERSAO_DO_APP__: JSON.stringify(versaoDoBuild(env)) })
+    // nenhum `process.env` direto (o tsc sem os tipos do Node daria TS2591): só pelo `globalThis`, com `?.`
+    const fonte = await lerArquivoDoRepositorio('vite.config.ts')
+    expect(fonte).not.toMatch(/(?<![.?])\bprocess\.env\b/)
+    expect(fonte).toContain('(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}')
+  })
+
+  test('versao-do-app: a página lê a versão embutida pelo define, na forma fechada', async () => {
+    const { VERSAO_DO_APP } = await import('./versao')
+    const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}
+    expect(VERSAO_DO_APP).toBe(versaoDoBuild(env))
+    expect(VERSAO_DO_APP).toMatch(/^(?:[0-9a-f]{7}|local)$/)
+  })
+
+  test('versao-da-pagina: a versão embutida é relida por lerVersao; fora da forma, local (revisão da T4, N2)', async () => {
+    const { versaoDaPagina } = await import('./versao')
+    expect(versaoDaPagina('abc1234')).toBe('abc1234')
+    expect(versaoDaPagina('local')).toBe('local')
+    for (const v of ['ABC1234', 'abc12345', '<script>', '', 1234567, null, undefined, { versao: 'abc1234' }]) expect(versaoDaPagina(v), String(v)).toBe('local')
   })
 })

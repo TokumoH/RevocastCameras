@@ -1131,3 +1131,170 @@ describe('canal de gestos', () => {
     expect(m.rt.contar('channel', TOPICO_GESTOS)).toBe(3)
   })
 })
+
+/*
+ * E6 (PLA-007, D7; revisão 2, R1-I2; Tarefa 4): a versão das mensagens que o leitor estrito recusa. O adaptador lê a
+ * `versao` no corpo cru de cada presença de aparelho e de cada estado **antes** do leitor estrito e a entrega só por
+ * `aoVersoes`/`aoVersaoDoEstado`; a mensagem recusada continua fora de `aoMudarPresenca` e de `aoEstado`.
+ */
+describe('versão das mensagens recusadas (PLA-007, D7)', () => {
+  const PRESENCA = { tipo: 'camera', dispositivoId: DISP, versao: 'b1b2c3d', obs: null }
+
+  test('presenca-recusada-ainda-da-versao', async () => {
+    const m = montar()
+    const estudio = m.fabrica.estudio()
+    const presentes = vi.fn()
+    const versoes = vi.fn()
+    estudio.aoMudarPresenca(presentes)
+    estudio.aoVersoes(versoes)
+    await tique()
+    const canal = m.rt.canal('estudio')
+    m.rt.emitirStatus(canal, 'SUBSCRIBED')
+    // uma presença de um deploy futuro: chave nova desconhecida; o leitor estrito recusa, a versão ainda passa
+    m.rt.emitirPresenca(canal, 'sync', { [OUTRO]: [{ ...PRESENCA, bateriaNova: 0.5, presence_ref: 'r1' }] })
+    expect(versoes).not.toHaveBeenCalled() // adiado: nunca dentro do callback do realtime-js
+    m.rodar()
+    expect(presentes.mock.calls.at(-1)).toEqual([[]])
+    expect(versoes.mock.calls.at(-1)).toEqual([[{ usuario: OUTRO, versao: 'b1b2c3d' }]])
+    // a mesma presença com a forma atual chega às duas
+    m.rt.emitirPresenca(canal, 'sync', { [OUTRO]: [{ ...PRESENCA, presence_ref: 'r1' }] })
+    m.rodar()
+    expect(presentes.mock.calls.at(-1)).toEqual([[{ usuario: OUTRO, presenca: { ...PRESENCA } }]])
+    expect(versoes.mock.calls.at(-1)).toEqual([[{ usuario: OUTRO, versao: 'b1b2c3d' }]])
+  })
+
+  test('estado-recusado-ainda-da-versao', async () => {
+    const m = montar()
+    const estado = m.fabrica.estado(EP)
+    const estados = vi.fn()
+    const versoes = vi.fn()
+    estado.aoEstado(estados)
+    estado.aoVersaoDoEstado(versoes)
+    await tique()
+    const t = m.rt.canal(TOPICO_ESTADO)
+    m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, versao: 'c0ffee1', campoNovo: true, remetente: OUTRO })
+    expect(versoes).not.toHaveBeenCalled()
+    m.rodar()
+    expect(estados).not.toHaveBeenCalled()
+    expect(versoes.mock.calls).toEqual([['c0ffee1']])
+    // o estado válido chega às duas
+    m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, remetente: OUTRO })
+    m.rodar()
+    expect(estados.mock.calls).toEqual([[ESTADO, OUTRO]])
+    expect(versoes.mock.calls).toEqual([['c0ffee1'], ['local']])
+    // a versão só vem do evento `estado` com remetente: outro evento, sem remetente ou de outro tópico não passa
+    m.rt.emitirBroadcast(t, 'comando', { ...ESTADO, versao: 'ddddddd', remetente: OUTRO })
+    m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, versao: 'ddddddd' })
+    const controle = m.fabrica.controle(EP)
+    await tique()
+    m.rt.emitirBroadcast(m.rt.canal(TOPICO_CONTROLE), 'estado', { ...ESTADO, versao: 'eeeeeee', remetente: OUTRO })
+    void controle
+    m.rodar()
+    expect(versoes.mock.calls).toEqual([['c0ffee1'], ['local']])
+  })
+
+  test('versao-so-o-campo', async () => {
+    const m = montar()
+    const estudio = m.fabrica.estudio()
+    const estado = m.fabrica.estado(EP)
+    const presentes = vi.fn()
+    const versoes = vi.fn()
+    const doEstado = vi.fn()
+    estudio.aoMudarPresenca(presentes)
+    estudio.aoVersoes(versoes)
+    estado.aoVersaoDoEstado(doEstado)
+    await tique()
+    const canal = m.rt.canal('estudio')
+    m.rt.emitirStatus(canal, 'SUBSCRIBED')
+    m.rt.emitirPresenca(canal, 'sync', {
+      // recusada pelo estrito (chave nova), com campos que nunca podem vazar para a alça da versão
+      [OUTRO]: [{ ...PRESENCA, video: { estado: 'transmitindo' }, segredo: 'nao-vaza', presence_ref: 'r1' }],
+      // membro (painel, apresentadoras): sem versão, ou mesmo com uma versão válida, nunca é "aparelho" (VER-072, N5)
+      [EU]: [{ tipo: 'membro', papel: 'admin', presence_ref: 'r2' }, { tipo: 'membro', papel: 'equipe', versao: 'aaaaaaa', presence_ref: 'r3' }],
+      // versão fora da forma, payload que não é objeto, getter (nunca chamado) e chave que não é uuid
+      [EP]: [{ ...PRESENCA, versao: 'B1B2C3D' }, 'b1b2c3d', null, 7, ['b1b2c3d'], Object.defineProperty({ tipo: 'camera' }, 'versao', { get: () => 'abcdef0', enumerable: true })],
+      'nao-e-uuid': [{ ...PRESENCA }],
+      [EP2]: 'nao-e-lista',
+      // válida: chega às duas
+      [DISP]: [{ ...PRESENCA, versao: 'local', presence_ref: 'r4' }],
+    } as unknown as Record<string, unknown[]>)
+    m.rodar()
+    const entregue = versoes.mock.calls.at(-1)![0] as { usuario: string; versao: string }[]
+    expect(entregue).toEqual([
+      { usuario: OUTRO, versao: 'b1b2c3d' },
+      { usuario: DISP, versao: 'local' },
+    ])
+    // só os dois campos, objetos novos (nada do corpo cru)
+    for (const v of entregue) expect(Object.keys(v).sort()).toEqual(['usuario', 'versao'])
+    expect(JSON.stringify(versoes.mock.calls)).not.toMatch(/nao-vaza|transmitindo|membro|camera|presence_ref/)
+    expect(presentes.mock.calls.at(-1)).toEqual([
+      [
+        { usuario: EU, presenca: { tipo: 'membro', papel: 'admin' } },
+        { usuario: DISP, presenca: { ...PRESENCA, versao: 'local' } },
+      ],
+    ])
+    // no estado: versão fora da forma e payload que não é objeto não chegam
+    const t = m.rt.canal(TOPICO_ESTADO)
+    m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, versao: 'abc', remetente: OUTRO })
+    m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, versao: 1234567, remetente: OUTRO })
+    m.rt.emitirBroadcast(t, 'estado', 'local')
+    m.rodar()
+    expect(doEstado).not.toHaveBeenCalled()
+    m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, versao: 'abcdef0', segredo: 'nao-vaza', remetente: OUTRO })
+    m.rodar()
+    expect(doEstado.mock.calls).toEqual([['abcdef0']])
+  })
+
+  test('versoes-na-inscricao: quem se inscreve com o canal conectado recebe as versões atuais', async () => {
+    const m = montar()
+    const estudio = m.fabrica.estudio()
+    await tique()
+    const canal = m.rt.canal('estudio')
+    m.rt.emitirStatus(canal, 'SUBSCRIBED')
+    m.rt.emitirPresenca(canal, 'sync', { [OUTRO]: [{ ...PRESENCA, novo: 1, presence_ref: 'r1' }] })
+    m.rodar()
+    const tarde = vi.fn()
+    estudio.aoVersoes(tarde)
+    m.rodar()
+    expect(tarde.mock.calls).toEqual([[[{ usuario: OUTRO, versao: 'b1b2c3d' }]]])
+  })
+
+  test('alcas-soltas-ao-fechar', async () => {
+    const m = montar()
+    const estudio = m.fabrica.estudio()
+    const outraAlca = m.fabrica.estudio()
+    const estado = m.fabrica.estado(EP)
+    const versoes = vi.fn()
+    const outras = vi.fn()
+    const doEstado = vi.fn()
+    const soltarVersoes = estudio.aoVersoes(versoes)
+    outraAlca.aoVersoes(outras)
+    estado.aoVersaoDoEstado(doEstado)
+    await tique()
+    const canal = m.rt.canal('estudio')
+    m.rt.emitirStatus(canal, 'SUBSCRIBED')
+    // o retorno solta só aquele ouvinte
+    soltarVersoes()
+    m.rt.emitirPresenca(canal, 'sync', { [OUTRO]: [{ ...PRESENCA }] })
+    m.rodar()
+    expect(versoes).not.toHaveBeenCalled()
+    expect(outras).toHaveBeenCalledTimes(1)
+    // o fechar solta tudo da alça; agendado antes do fechar também não chega
+    m.rt.emitirPresenca(canal, 'sync', { [OUTRO]: [{ ...PRESENCA }] })
+    await outraAlca.fechar()
+    m.rodar()
+    expect(outras).toHaveBeenCalledTimes(1)
+    outraAlca.aoVersoes(outras)
+    m.rt.emitirPresenca(canal, 'sync', { [OUTRO]: [{ ...PRESENCA }] })
+    m.rodar()
+    expect(outras).toHaveBeenCalledTimes(1)
+    const t = m.rt.canal(TOPICO_ESTADO)
+    m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, remetente: OUTRO })
+    await estado.fechar()
+    m.rodar()
+    estado.aoVersaoDoEstado(doEstado)
+    m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, remetente: OUTRO })
+    m.rodar()
+    expect(doEstado).not.toHaveBeenCalled()
+  })
+})

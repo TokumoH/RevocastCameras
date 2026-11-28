@@ -8,6 +8,7 @@ import type { Som } from '../preparacao/midia'
 import type { AcaoNoObs, LinhaDoRegistro } from './comandos'
 import type { Comando, EstadoNoAr, MensagemDoEstudio, MotivoDoResultado, PresencaNoEstudio, ResultadoDoComando, SituacaoDoObs } from './mensagens'
 import type { CursorDoRegistro, EntradaDoRegistro } from './registro'
+import type { Versao } from './checklist'
 
 /**
  * Motivos que as telas do ao vivo sabem explicar; os adaptadores traduzem os erros do Supabase para eles (D7: `55000` →
@@ -43,6 +44,12 @@ export interface CanalDoEstudio {
   aoReceber(f: (m: MensagemDoEstudio, remetente: string) => void): () => void
   /** Lista de presença validada; a chave (`usuario`) é o `auth.uid()` de cada cliente. */
   aoMudarPresenca(f: (presentes: { usuario: string; presenca: PresencaNoEstudio }[]) => void): () => void
+  /**
+   * Só a `versao` de cada presença de **aparelho** (PLA-007, D7; revisão 2, R1-I2), lida no corpo cru por
+   * `lerVersaoDaMensagem` **antes** do leitor estrito: chega também a versão de uma presença que `aoMudarPresenca` recusou
+   * (um deploy com forma nova). Só `{ usuario, versao }`; presença de membro e versão ilegível ficam de fora (nunca `null`).
+   */
+  aoVersoes(f: (versoes: readonly { usuario: string; versao: Versao }[]) => void): () => void
   aoMudarEstado(f: (e: EstadoDoCanal) => void): () => void
   /** Só `equipe`/`admin` têm permissão de enviar em `estudio` (a RLS decide, não a tela). */
   enviar(m: MensagemDoEstudio): Promise<RespostaDoEnvio>
@@ -80,6 +87,8 @@ export interface CanalDoControle {
 export interface CanalDoEstado {
   /** Só o evento `estado` deste tópico (`lerMensagemDoEstado`): um `comando` forjado aqui é descartado. */
   aoEstado(f: (e: EstadoNoAr, remetente: string) => void): () => void
+  /** Só a `versao` do evento `estado` com remetente (D7), lida antes do leitor estrito: chega também a de um estado recusado. */
+  aoVersaoDoEstado(f: (versao: Versao) => void): () => void
   aoMudarEstado(f: (e: EstadoDoCanal) => void): () => void
   publicarEstado(e: EstadoNoAr): Promise<RespostaDoEnvio>
   fechar(): Promise<void>
@@ -158,7 +167,7 @@ export interface RepositorioDoPalco {
   /** URL assinada do bucket `midias`, válida por `VALIDADE_NO_PALCO_S` (Tarefa 4); nunca em `console`. */
   urlDoArquivo(caminho: string): Promise<string>
   /**
-   * Grava a linha em `registro_acoes`; a falha não desfaz nem bloqueia a ação (D9). Desde a E6 (PLA-007, D2), a recusa de
+   * Grava a linha em `registro_acoes` (desde a Tarefa 4 da E6, pela `rpc('registrar_acao')`); a falha não desfaz nem bloqueia a ação (D9). Desde a E6 (PLA-007, D2), a recusa de
    * uma linha de gesto com `invalido` (`22023`) faz o palco reler as listas com o mapa (sem repetir a linha).
    */
   registrar(l: LinhaDoRegistro): Promise<void>
@@ -167,11 +176,24 @@ export interface RepositorioDoPalco {
 /**
  * Leitura do registro (PLA-007, D5; cliente de membro): `registro_do_episodio`, em páginas de `TAMANHO_DA_PAGINA`, em
  * `criado_em desc, id desc`, a partir do cursor (`null` = a primeira página). Cada linha passa por `lerEntradaDoRegistro`
- * (o adaptador é da Tarefa 4: a linha fora da forma é descartada e as outras ficam). Falha → `ErroDoAoVivo` com motivo
- * fixo (`42501` → `negado`, `22023` → `invalido`, rede → `rede`, resposta que não é lista → `outro`); nunca texto do servidor.
+ * (a linha fora da forma é descartada e as outras ficam). Falha → `ErroDoAoVivo` com motivo fixo (`42501` → `negado`,
+ * `22023` → `invalido`, rede → `rede`, resposta que não é lista → `outro`); nunca texto do servidor. Desde a Tarefa 4
+ * (revisão da T2, I1), a página diz também o `cursor` e se veio `cheia`, tirados das linhas **cruas**.
  */
 export interface LeitorDoRegistro {
-  pagina(episodioId: string, cursor: CursorDoRegistro | null): Promise<EntradaDoRegistro[]>
+  pagina(episodioId: string, cursor: CursorDoRegistro | null): Promise<PaginaDoRegistro>
+}
+
+/**
+ * Uma página do registro (Tarefa 4; revisão da T2, I1): `entradas` = as linhas que passaram pelo leitor estrito;
+ * `cursor` = o da última linha **crua** com `id` e `criado_em` legíveis (`cursorDaLinha`), mesmo descartada, ou `null`;
+ * `cheia` = o banco devolveu o limite pedido (linhas cruas, contadas antes do leitor). Uma linha descartada não esconde as
+ * mais antigas (a tela pede a seguinte enquanto `cheia`) nem faz o cursor recuar.
+ */
+export interface PaginaDoRegistro {
+  entradas: EntradaDoRegistro[]
+  cursor: CursorDoRegistro | null
+  cheia: boolean
 }
 
 /** Quem executa as ações no palco (Integração OBS, Tarefa 5). `aovivo` não conhece o OBS (D1). */

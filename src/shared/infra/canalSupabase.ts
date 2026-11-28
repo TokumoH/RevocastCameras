@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { lerVersaoDaMensagem, type Versao } from '../../domains/aovivo/checklist'
 import { EVENTOS_DO_CONTROLE, EVENTOS_DO_ESTADO, UUID, lerMensagemDoControle, lerMensagemDoEstado, lerMensagemDoEstudio, lerPresenca, lerRemetente, topicoDoControle, topicoDoEstado } from '../../domains/aovivo/mensagens'
 import type { PresencaNoEstudio } from '../../domains/aovivo/mensagens'
 import type {
@@ -362,15 +363,15 @@ export function criarFabricaDeCanais(
         },
         aoMudarPresenca(f) {
           return alca.aoSincronizar((adiarTela) => (estado: Record<string, unknown>) => {
-            const presentes: { usuario: string; presenca: PresencaNoEstudio }[] = []
-            for (const [usuario, lista] of Object.entries(estado)) {
-              if (!UUID.test(usuario) || !Array.isArray(lista)) continue
-              for (const bruta of lista) {
-                const presenca = lerPresenca(bruta)
-                if (presenca !== null) presentes.push({ usuario, presenca })
-              }
-            }
+            const { presentes } = lerPresentesDoEstudio(estado)
             adiarTela(() => f(presentes))
+          })
+        },
+        // E6 (PLA-007, D7; revisão 2, R1-I2): só a versão, lida no corpo cru antes do leitor estrito (`lerPresentesDoEstudio`)
+        aoVersoes(f) {
+          return alca.aoSincronizar((adiarTela) => (estado: Record<string, unknown>) => {
+            const { versoes } = lerPresentesDoEstudio(estado)
+            adiarTela(() => f(versoes))
           })
         },
         aoMudarEstado: alca.aoEstado,
@@ -432,6 +433,13 @@ export function criarFabricaDeCanais(
             if (e !== null) f(e, remetente)
           })
         },
+        // E6 (PLA-007, D7): só a `versao` do evento `estado`, pelo leitor tolerante (chega também a de um estado recusado)
+        aoVersaoDoEstado(f) {
+          return alca.aoBroadcast((evento, payload) => {
+            const versao = evento === EVENTOS_DO_ESTADO.estado ? lerVersaoDaMensagem(payload) : null
+            if (versao !== null) f(versao)
+          })
+        },
         aoMudarEstado: alca.aoEstado,
         publicarEstado(e) {
           return alca.enviar(EVENTOS_DO_ESTADO.estado, { ...e })
@@ -472,5 +480,40 @@ export function criarFabricaDeCanais(
       const { alca, aoAviso } = alcaDosGestos()
       return { aoAviso, aoMudarEstado: alca.aoEstado, fechar: alca.fechar }
     },
+  }
+}
+
+/**
+ * A presença de `estudio` lida para as duas alças (PLA-007, D7; revisão 2, R1-I2): para cada registro de uma chave uuid,
+ * **primeiro** a versão pelo leitor tolerante (`lerVersaoDaMensagem`, no corpo cru, só de aparelho: a presença de membro
+ * não tem versão e nunca conta como aparelho, VER-072 N5), **depois** a presença pelo leitor estrito (`lerPresenca`). Uma
+ * presença recusada pelo estrito (forma de um deploy futuro) ainda dá a versão; nada além de `{ usuario, versao }` sai dela.
+ */
+function lerPresentesDoEstudio(estado: Record<string, unknown>): {
+  presentes: { usuario: string; presenca: PresencaNoEstudio }[]
+  versoes: { usuario: string; versao: Versao }[]
+} {
+  const presentes: { usuario: string; presenca: PresencaNoEstudio }[] = []
+  const versoes: { usuario: string; versao: Versao }[] = []
+  for (const [usuario, lista] of Object.entries(estado)) {
+    if (!UUID.test(usuario) || !Array.isArray(lista)) continue
+    for (const bruta of lista) {
+      const versao = ehPresencaDeMembro(bruta) ? null : lerVersaoDaMensagem(bruta)
+      if (versao !== null) versoes.push({ usuario, versao })
+      const presenca = lerPresenca(bruta)
+      if (presenca !== null) presentes.push({ usuario, presenca })
+    }
+  }
+  return { presentes, versoes }
+}
+
+/** O corpo cru diz `tipo: 'membro'` (propriedade própria de dados; getter não é chamado); nunca lança. */
+function ehPresencaDeMembro(bruta: unknown): boolean {
+  try {
+    if (typeof bruta !== 'object' || bruta === null) return false
+    const tipo = Object.getOwnPropertyDescriptor(bruta, 'tipo')
+    return tipo !== undefined && Object.hasOwn(tipo, 'value') && tipo.value === 'membro'
+  } catch {
+    return false
   }
 }

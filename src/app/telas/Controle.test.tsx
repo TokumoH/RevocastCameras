@@ -72,7 +72,7 @@ function servicosDeTeste(o: { ativo?: { id: string; modo: 'ao_vivo' | 'teste' } 
   const episodioAtivo = vi.fn(async () => (ativo === null ? null : { ...ativo }))
   // E5 (Tarefa 7): o interruptor devolve o valor pedido, como `definir_gestos_ligados` (D4)
   const definirGestosLigados = vi.fn(async (_episodioId: string, ligado: boolean) => ligado)
-  const aoVivo: ServicosDeAoVivo = { repo: { ...aoVivoVazio().repo, episodioAtivo, definirGestosLigados }, canais: canal.canais }
+  const aoVivo: ServicosDeAoVivo = { repo: { ...aoVivoVazio().repo, episodioAtivo, definirGestosLigados }, canais: canal.canais, registro: aoVivoVazio().registro }
   const prep = criarFalsosDePreparacao({ episodios: EPISODIOS, cenas: CENAS, sons: o.sons ?? SONS, avisos: o.avisos ?? AVISOS })
   return {
     canal,

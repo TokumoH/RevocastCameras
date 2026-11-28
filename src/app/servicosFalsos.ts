@@ -20,7 +20,7 @@ import { ErroDeDispositivo } from '../domains/acesso/portasDeDispositivo'
 import type { ServicoDeDispositivo } from '../domains/acesso/portasDeDispositivo'
 import type { LinhaDoRegistro } from '../domains/aovivo/comandos'
 import { ErroDoAoVivo } from '../domains/aovivo/portas'
-import type { EstadoDoCanal, RepositorioDoAoVivo, RepositorioDoPalco, RespostaDoEnvio } from '../domains/aovivo/portas'
+import type { EstadoDoCanal, LeitorDoRegistro, PaginaDoRegistro, RepositorioDoAoVivo, RepositorioDoPalco, RespostaDoEnvio } from '../domains/aovivo/portas'
 import type {
   CameraDoAparelho,
   ConexaoDeVideo,
@@ -901,7 +901,7 @@ export function aoVivoVazio(): ServicosDeAoVivo {
     definirGestosLigados: async (_episodioId, ligado) => ligado,
     definirReconhecimento: nada,
   }
-  return { repo, canais: criarCanalFalso().canais }
+  return { repo, canais: criarCanalFalso().canais, registro: criarRegistroFalso().leitor }
 }
 
 type RespostaDoPareamento = Awaited<ReturnType<ServicoDeDispositivo['parear']>>
@@ -1054,6 +1054,32 @@ export function criarFalsosDeDispositivo(
     /** A próxima chamada de `metodo` lança `erro` (vale uma vez; `sair` nunca lança, como a porta promete). */
     falharProxima(metodo: Exclude<MetodoDoDispositivo, 'sair'>, erro: ErroDeDispositivo): void {
       falhas.set(metodo, erro)
+    },
+  }
+}
+
+/**
+ * Leitor do registro falso (PLA-007, D5; Tarefa 4): guarda cada chamada (`episodioId` e uma cópia do cursor) e devolve as
+ * respostas programadas por `responder`, na ordem (uma página, ou um `ErroDoAoVivo`, que é lançado); sem resposta
+ * programada, a página vazia sem cursor. As páginas saem copiadas (a tela não muda o que o teste programou).
+ */
+export function criarRegistroFalso() {
+  const chamadas: { episodioId: string; cursor: { antesEm: string; antesId: string } | null }[] = []
+  const respostas: (PaginaDoRegistro | ErroDoAoVivo)[] = []
+  const leitor: LeitorDoRegistro = {
+    async pagina(episodioId, cursor) {
+      chamadas.push({ episodioId, cursor: cursor === null ? null : { antesEm: cursor.antesEm, antesId: cursor.antesId } })
+      const r = respostas.shift()
+      if (r instanceof ErroDoAoVivo) throw r
+      if (r === undefined) return { entradas: [], cursor: null, cheia: false }
+      return { entradas: r.entradas.map((e) => ({ ...e })), cursor: r.cursor === null ? null : { ...r.cursor }, cheia: r.cheia }
+    },
+  }
+  return {
+    leitor,
+    chamadas,
+    responder(...r: (PaginaDoRegistro | ErroDoAoVivo)[]): void {
+      respostas.push(...r)
     },
   }
 }

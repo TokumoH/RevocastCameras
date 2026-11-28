@@ -140,8 +140,8 @@ describe('obterServicosDeAoVivo', () => {
     expect(obterServicosDeAoVivo()).toBe(aoVivo)
     expect(createClient).toHaveBeenCalledTimes(1)
     expect(createClient.mock.calls[0][2]).toMatchObject({ auth: { storageKey: 'revocast-auth-membro' } })
-    expect(Object.keys(aoVivo).sort()).toEqual(['canais', 'repo'])
-    expect(typeof aoVivo.repo.episodioAtivo).toBe('function')
+    expect(Object.keys(aoVivo).sort()).toEqual(['canais', 'registro', 'repo'])
+    expect([typeof aoVivo.repo.episodioAtivo, typeof aoVivo.registro.pagina]).toEqual(['function', 'function'])
     // um registro de canais por cliente e usuário (I3): o painel e o /controle dividem o mesmo
     const ID = '5a1c9e2b-7d3f-4b6a-8c1d-2e3f4a5b6c7d'
     expect(aoVivo.canais(ID)).toBe(aoVivo.canais(ID))

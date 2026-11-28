@@ -3,7 +3,8 @@ import { conferirRotulo } from '../../domains/acesso/dispositivos'
 import type { Dispositivo, TipoDeDispositivo } from '../../domains/acesso/dispositivos'
 import { UUID } from '../../domains/aovivo/mensagens'
 import { ErroDoAoVivo } from '../../domains/aovivo/portas'
-import type { MotivoDoAoVivo, RepositorioDoAoVivo, RepositorioDoPalco } from '../../domains/aovivo/portas'
+import type { LeitorDoRegistro, MotivoDoAoVivo, PaginaDoRegistro, RepositorioDoAoVivo, RepositorioDoPalco } from '../../domains/aovivo/portas'
+import { TAMANHO_DA_PAGINA, cursorDaLinha, lerEntradaDoRegistro, type CursorDoRegistro, type EntradaDoRegistro } from '../../domains/aovivo/registro'
 import type { Cena } from '../../domains/preparacao/cenas'
 import type { Aviso, EstadoDoEpisodio, Episodio } from '../../domains/preparacao/episodios'
 import type { Som } from '../../domains/preparacao/midia'
@@ -164,8 +165,8 @@ function interruptor(valor: unknown): boolean {
 
 /**
  * Adaptador da porta `RepositorioDoPalco` (cliente `obs_palco`): episódio ativo, as listas do episódio
- * (D9), URLs assinadas do bucket `midias` (D16) e o insert em `registro_acoes`, só com as colunas da D9
- * e **sem** `select` depois (o `obs_palco` só insere; a leitura é dos membros). Desde a E5 (PLA-006, D4, D6), a
+ * (D9), URLs assinadas do bucket `midias` (D16) e, desde a E6 (PLA-007, D2), o registro pela `rpc('registrar_acao')`,
+ * **sem** `select` depois (o `obs_palco` não lê o registro; a leitura é dos membros). Desde a E5 (PLA-006, D4, D6), a
  * carga traz o interruptor (`episodios.gestos_ligados`) e o mapa de gestos (`mapa_gestos`, pelo mesmo leitor da
  * Preparação), e `gestosLigados` relê só a coluna do episódio dado. A leitura falha (nunca vira "desligado"): rede e o
  * tempo-limite de 15 s do `fetch` (VER-021, `tempoLimite.ts`) → `rede`, e o palco tenta de novo (VER-059).
@@ -262,19 +263,54 @@ export function criarRepositorioDoPalco(cliente: SupabaseClient): RepositorioDoP
     },
 
     async registrar(l) {
+      // E6 (PLA-007, D2): só pela função; o servidor põe origem, modo (teste) e hora e confere o autor e o gesto
       await executar(() =>
-        cliente.from('registro_acoes').insert({
-          episodio_id: l.episodioId,
-          origem: l.origem,
-          acao: l.acao,
-          cena_id: l.cenaId,
-          som_id: l.somId,
-          aviso_id: l.avisoId,
-          // um autor só (`registro_acoes_um_autor`): o toque grava o membro; o gesto, o dispositivo (PLA-006, D6)
-          ...(l.origem === 'toque' ? { membro_id: l.membroId } : { dispositivo_id: l.dispositivoId }),
-          teste: l.teste,
+        cliente.rpc('registrar_acao', {
+          p_episodio: l.episodioId,
+          p_comando: l.comandoId,
+          p_acao: l.acao,
+          p_cena: l.cenaId,
+          p_som: l.somId,
+          p_aviso: l.avisoId,
+          // um autor só (`registro_acoes_um_autor`), lido pela origem: o toque manda o membro; o gesto, o dispositivo
+          p_membro: l.origem === 'toque' ? l.membroId : null,
+          p_dispositivo: l.origem === 'gesto' ? l.dispositivoId : null,
         }),
       )
+    },
+  }
+}
+
+/**
+ * Adaptador da porta `LeitorDoRegistro` (PLA-007, D5; Tarefa 4; cliente de membro): `rpc('registro_do_episodio')` com
+ * `p_limite = TAMANHO_DA_PAGINA` e o cursor **em texto, como o PostgREST o devolveu** (microssegundos; nunca um `Date`).
+ * Resposta que não é lista → `outro` (nunca "vazio"); erros pelo motivo fixo (`traduzirErroDoAoVivo`). O cursor e o
+ * `cheia` saem das linhas **cruas**, antes do leitor estrito (revisão da T2, I1): o cursor da última linha crua com `id` e
+ * `criado_em` legíveis (`cursorDaLinha`), `cheia` = linhas cruas no limite pedido; cada linha passa depois por
+ * `lerEntradaDoRegistro`, e a fora da forma é descartada sem levar as outras.
+ */
+export function criarLeitorDoRegistro(cliente: SupabaseClient): LeitorDoRegistro {
+  return {
+    async pagina(episodioId, cursor): Promise<PaginaDoRegistro> {
+      const data = await executar(() =>
+        cliente.rpc('registro_do_episodio', {
+          p_episodio: episodioId,
+          p_antes_em: cursor === null ? null : cursor.antesEm,
+          p_antes_id: cursor === null ? null : cursor.antesId,
+          p_limite: TAMANHO_DA_PAGINA,
+        }),
+      )
+      if (!Array.isArray(data)) throw new ErroDoAoVivo('outro')
+      const cruas: readonly unknown[] = data
+      let proximo: CursorDoRegistro | null = null
+      for (let i = cruas.length - 1; i >= 0 && proximo === null; i--) proximo = cursorDaLinha(cruas[i])
+      const entradas: EntradaDoRegistro[] = []
+      for (const crua of cruas) {
+        const entrada = lerEntradaDoRegistro(crua)
+        if (entrada !== null) entradas.push(entrada)
+      }
+      // `>=`: o banco nunca devolve mais que `p_limite`; se devolvesse, a tela ainda pediria a seguinte (nada escondido)
+      return { entradas, cursor: proximo, cheia: cruas.length >= TAMANHO_DA_PAGINA }
     },
   }
 }

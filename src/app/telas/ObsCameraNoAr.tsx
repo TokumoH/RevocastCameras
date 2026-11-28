@@ -338,7 +338,7 @@ export function ObsCameraNoAr({
       tipo: 'obs_camera',
       dispositivo,
       servicos,
-      presenca: () => ({ tipo: 'obs_camera', dispositivoId: dispositivo.id, versao: 'local', obs: null, video: { ...situacao }, ...gestosNaPresenca(situacaoDosGestos) }),
+      presenca: () => ({ tipo: 'obs_camera', dispositivoId: dispositivo.id, versao: 'local' /* trocada pela versão do build em acompanharEstudio (comVersaoDoApp, PLA-007 D7) */, obs: null, video: { ...situacao }, ...gestosNaPresenca(situacaoDosGestos) }),
       marcarRevogado: () => {
         encerrarTudo()
         marcarRevogado()

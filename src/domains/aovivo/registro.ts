@@ -183,3 +183,23 @@ export function juntarEntradas(atuais: readonly EntradaDoRegistro[], novas: read
  * listas que o resumo do ensaio usa para contar as ações (`checklist.ts`, VER-072, revisão N4).
  */
 export const ORIGENS: readonly EntradaDoRegistro['origem'][] = Object.freeze(['toque', 'gesto'] as const)
+
+/**
+ * O cursor de uma linha **crua** de `registro_do_episodio` (PLA-007, Tarefa 4; revisão da T2, I1): só o `id` (uuid
+ * minúsculo) e o `criado_em` (instante ISO, o texto do PostgREST, sem conversão), sem conferir o resto da forma. O adaptador
+ * tira o cursor da última linha crua da página **antes** do leitor estrito, para uma linha descartada não fazer o cursor
+ * recuar nem esconder as linhas mais antigas. Objeto que não é simples, getter ou campo fora da forma → `null`; nunca lança.
+ */
+export function cursorDaLinha(linha: unknown): CursorDoRegistro | null {
+  try {
+    if (typeof linha !== 'object' || linha === null || Array.isArray(linha)) return null
+    const prototipo: unknown = Object.getPrototypeOf(linha)
+    if (prototipo !== Object.prototype && prototipo !== null) return null
+    const [id, criadoEm] = ['id', 'criado_em'].map((c) => Object.getOwnPropertyDescriptor(linha, c))
+    if (id === undefined || criadoEm === undefined || !Object.hasOwn(id, 'value') || !Object.hasOwn(criadoEm, 'value')) return null
+    if (!ehUuid(id.value) || typeof criadoEm.value !== 'string' || instante(criadoEm.value) === null) return null
+    return { antesEm: criadoEm.value, antesId: id.value }
+  } catch {
+    return null
+  }
+}

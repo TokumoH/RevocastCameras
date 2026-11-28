@@ -114,9 +114,9 @@ describe('resolverComando', () => {
 })
 
 describe('registro', () => {
-  const linha = (c: Comando, a: AcaoNoObs, modo: 'ao_vivo' | 'teste' = 'ao_vivo') =>
-    linhaDoRegistro(c, a, { episodioId: EPISODIO, modo, autor: { origem: 'toque', membroId: REMETENTE } })
-  const base = { episodioId: EPISODIO, comandoId: CMD, origem: 'toque', cenaId: null, somId: null, avisoId: null, membroId: REMETENTE, teste: false }
+  const linha = (c: Comando, a: AcaoNoObs) =>
+    linhaDoRegistro(c, a, { episodioId: EPISODIO, autor: { origem: 'toque', membroId: REMETENTE } })
+  const base = { episodioId: EPISODIO, comandoId: CMD, origem: 'toque', cenaId: null, somId: null, avisoId: null, membroId: REMETENTE }
 
   test('aviso → proximo_aviso com o avisoId mostrado (D9)', () => {
     expect(linha({ id: CMD, acao: 'aviso', avisoId: uuid(22) }, { tipo: 'mostrar_aviso', avisoId: uuid(22), duracaoS: 32 })).toEqual({ ...base, acao: 'proximo_aviso', avisoId: uuid(22) })
@@ -129,9 +129,9 @@ describe('registro', () => {
     expect(linha({ id: CMD, acao: 'som', somId: uuid(10) }, { tipo: 'tocar_som', somId: uuid(10), volume: 0.7 })).toEqual({ ...base, acao: 'som', somId: uuid(10) })
   })
 
-  test('ocultar, clipe e marcador sem alvo; modo teste → teste: true; membroId = remetente', () => {
+  test('ocultar, clipe e marcador sem alvo; nenhum teste na linha (o servidor decide; revisão 2, R1-I4); membroId = remetente', () => {
     expect(linha({ id: CMD, acao: 'ocultar_aviso' }, { tipo: 'ocultar_aviso' })).toEqual({ ...base, acao: 'ocultar_aviso' })
-    expect(linha({ id: CMD, acao: 'clipe' }, { tipo: 'salvar_clipe' }, 'teste')).toEqual({ ...base, acao: 'clipe', teste: true })
+    expect(linha({ id: CMD, acao: 'clipe' }, { tipo: 'salvar_clipe' })).toEqual({ ...base, acao: 'clipe' })
     expect(linha({ id: CMD, acao: 'marcador' }, { tipo: 'marcar', nome: 'x' })).toEqual({ ...base, acao: 'marcador' })
   })
 
@@ -189,21 +189,21 @@ describe('gestos no domínio do ao vivo (PLA-006, D6)', () => {
   test('registro-do-gesto: origem gesto, dispositivoId do servidor, sem membroId; o toque continua igual', () => {
     const c: Comando = { id: GESTO_ID, acao: 'proxima_cena' }
     const a: AcaoNoObs = { tipo: 'trocar_cena', nomeObs: 'B', cenaId: CENA }
-    const doGesto = linhaDoRegistro(c, a, { episodioId: EPISODIO, modo: 'teste', autor: { origem: 'gesto', dispositivoId: DISPOSITIVO } })
-    expect(doGesto).toEqual({ episodioId: EPISODIO, comandoId: GESTO_ID, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: true })
+    const doGesto = linhaDoRegistro(c, a, { episodioId: EPISODIO, autor: { origem: 'gesto', dispositivoId: DISPOSITIVO } })
+    expect(doGesto).toEqual({ episodioId: EPISODIO, comandoId: GESTO_ID, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA, somId: null, avisoId: null, dispositivoId: DISPOSITIVO })
     expect(Object.hasOwn(doGesto, 'membroId')).toBe(false)
-    const doToque = linhaDoRegistro(c, a, { episodioId: EPISODIO, modo: 'ao_vivo', autor: { origem: 'toque', membroId: REMETENTE } })
-    expect(doToque).toEqual({ episodioId: EPISODIO, comandoId: GESTO_ID, origem: 'toque', acao: 'proxima_cena', cenaId: CENA, somId: null, avisoId: null, membroId: REMETENTE, teste: false })
+    const doToque = linhaDoRegistro(c, a, { episodioId: EPISODIO, autor: { origem: 'toque', membroId: REMETENTE } })
+    expect(doToque).toEqual({ episodioId: EPISODIO, comandoId: GESTO_ID, origem: 'toque', acao: 'proxima_cena', cenaId: CENA, somId: null, avisoId: null, membroId: REMETENTE })
     expect(Object.hasOwn(doToque, 'dispositivoId')).toBe(false)
   })
 
-  test('registro-leva-o-comando (PLA-007, D2): toque e gesto levam comandoId = c.id; teste continua igual ao modo', () => {
+  test('registro-leva-o-comando (PLA-007, D2): toque e gesto levam comandoId = c.id; nenhum teste na linha (revisão 2, R1-I4)', () => {
     const a: AcaoNoObs = { tipo: 'salvar_clipe' }
-    for (const modo of ['ao_vivo', 'teste'] as const) {
-      const doToque = linhaDoRegistro({ id: CMD, acao: 'clipe' }, a, { episodioId: EPISODIO, modo, autor: { origem: 'toque', membroId: REMETENTE } })
-      const doGesto = linhaDoRegistro({ id: GESTO_ID, acao: 'clipe' }, a, { episodioId: EPISODIO, modo, autor: { origem: 'gesto', dispositivoId: DISPOSITIVO } })
-      expect([doToque.comandoId, doToque.teste]).toEqual([CMD, modo === 'teste'])
-      expect([doGesto.comandoId, doGesto.teste]).toEqual([GESTO_ID, modo === 'teste'])
+    for (const c of [{ id: CMD, acao: 'clipe' }, { id: GESTO_ID, acao: 'clipe' }] as const) {
+      const doToque = linhaDoRegistro(c, a, { episodioId: EPISODIO, autor: { origem: 'toque', membroId: REMETENTE } })
+      const doGesto = linhaDoRegistro(c, a, { episodioId: EPISODIO, autor: { origem: 'gesto', dispositivoId: DISPOSITIVO } })
+      expect([doToque.comandoId, Object.hasOwn(doToque, 'teste')]).toEqual([c.id, false])
+      expect([doGesto.comandoId, Object.hasOwn(doGesto, 'teste')]).toEqual([c.id, false])
     }
   })
 })

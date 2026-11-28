@@ -552,7 +552,7 @@ describe('aba Ao vivo — dispositivos (Tarefa 8)', () => {
   test('codigo-some-ao-sair-da-aba', async () => {
     const r = repoDeTeste([CAMERA_PAREADA])
     const canal = criarCanalFalso()
-    const aoVivo: ServicosDeAoVivo = { repo: r.repo, canais: canal.canais }
+    const aoVivo: ServicosDeAoVivo = { repo: r.repo, canais: canal.canais, registro: aoVivoVazio().registro }
     const f = criarFalsos({
       usuario: usuarioGoogle('adm@revocast.test', EU),
       papel: 'equipe',
@@ -1107,7 +1107,7 @@ describe('aba Ao vivo — comandos (Tarefa 9)', () => {
     // "Iniciar o ao vivo" de B → o `useAoVivo` da mesma aba consulta de novo e o CLIPE vai para B, nunca para A
     const b = bancoDeTeste({ teste: EP_A })
     const canal = criarCanalFalso()
-    const aoVivo: ServicosDeAoVivo = { repo: b.repo, canais: canal.canais }
+    const aoVivo: ServicosDeAoVivo = { repo: b.repo, canais: canal.canais, registro: aoVivoVazio().registro }
     const f = criarFalsos({
       usuario: usuarioGoogle('equipe@revocast.test', EU),
       papel: 'equipe',
@@ -1138,7 +1138,7 @@ describe('aba Ao vivo — comandos (Tarefa 9)', () => {
     // a aba lê o estado no ar só do `:estado` do episódio; o mesmo estado forjado no `:controle` não entra
     const b = bancoDeTeste({ teste: EP_A })
     const canal = criarCanalFalso()
-    const aoVivo: ServicosDeAoVivo = { repo: b.repo, canais: canal.canais }
+    const aoVivo: ServicosDeAoVivo = { repo: b.repo, canais: canal.canais, registro: aoVivoVazio().registro }
     const f = criarFalsos({
       usuario: usuarioGoogle('equipe@revocast.test', EU),
       papel: 'equipe',
@@ -1166,7 +1166,7 @@ describe('aba Ao vivo — comandos (Tarefa 9)', () => {
     // o mesmo com o `estudio` fora (o aviso não sai): a aba consulta de novo por conta própria
     const b = bancoDeTeste({ teste: EP_A })
     const canal = criarCanalFalso()
-    const aoVivo: ServicosDeAoVivo = { repo: b.repo, canais: canal.canais }
+    const aoVivo: ServicosDeAoVivo = { repo: b.repo, canais: canal.canais, registro: aoVivoVazio().registro }
     const f = criarFalsos({
       usuario: usuarioGoogle('equipe@revocast.test', EU),
       papel: 'equipe',

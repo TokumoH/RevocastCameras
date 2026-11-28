@@ -69,7 +69,7 @@ describe('rotas de dispositivo: pareamento (D3, D4)', () => {
     if (frase !== null) expect(await screen.findByText(frase)).toBeTruthy()
     else await waitFor(() => expect(d.chamadas.parear).toHaveLength(1))
     // presença em `estudio` com o próprio dispositivo, sem OBS
-    await waitFor(() => expect(d.canal.presencas('estudio')).toEqual([{ tipo, dispositivoId: DISPOSITIVO, versao: 'local', obs: null, ...extra }]))
+    await waitFor(() => expect(d.canal.presencas('estudio')).toEqual([{ tipo, dispositivoId: DISPOSITIVO, versao: 'abc1234', obs: null, ...extra }]))
     expect(d.canal.abertos()).toEqual(['estudio'])
     if (frase === null) expect(container.textContent).toBe('')
   })
@@ -265,3 +265,7 @@ describe('rotas de dispositivo: pareamento (D3, D4)', () => {
     expect(d.chamadas.sair).toBe(0)
   })
 })
+
+// E6 (Tarefa 4, revisão I1): a versão do build simulada (o `vi.mock` sobe para o topo), para o teste não depender de
+// `VERCEL_GIT_COMMIT_SHA` no ambiente e provar que a rota leva a versão da página, não a que ela escreve na presença
+vi.mock('../versao', () => ({ VERSAO_DO_APP: 'abc1234' }))

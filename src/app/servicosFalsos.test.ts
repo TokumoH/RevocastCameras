@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { ErroDeDispositivo } from '../domains/acesso/portasDeDispositivo'
 import type { FluxoDeVideo } from '../domains/captura/portas'
-import { aoVivoVazio, criarCanalFalso, criarFalsos, criarFalsosDeDispositivo, criarVideoFalso } from './servicosFalsos'
+import { aoVivoVazio, criarCanalFalso, criarFalsos, criarFalsosDeDispositivo, criarRegistroFalso, criarVideoFalso } from './servicosFalsos'
 
 const EU = '5a1c9e2b-7d3f-4b6a-8c1d-2e3f4a5b6c7d'
 const OUTRO = '7b2d0f3c-8e4a-4c7b-9d2e-3f4a5b6c7d8e'
@@ -307,5 +307,63 @@ describe('falsos dos gestos (E5)', () => {
     expect(await vazio.repo.definirGestosLigados(EP, true)).toBe(true)
     expect(await vazio.repo.definirGestosLigados(EP, false)).toBe(false)
     await expect(vazio.repo.definirReconhecimento(DISP, 'computador')).resolves.toBeUndefined()
+  })
+})
+
+// E6 (Tarefa 4): o import fica junto do bloco novo (os `import` sobem para o topo do módulo), para nenhuma âncora antiga se deslocar
+import { ErroDoAoVivo } from '../domains/aovivo/portas'
+
+describe('falsos do registro e da versão (PLA-007, D5, D7; Tarefa 4)', () => {
+  const EPISODIO = '0b6f3c1e-2a4d-4f8b-9c7e-1d2e3f4a5b6d'
+  const ENTRADA = {
+    id: 'aa000000-0000-4000-8000-000000000001',
+    criadoEm: '2026-11-28T19:00:00.123456+00:00',
+    origem: 'toque',
+    acao: 'clipe',
+    teste: false,
+    cena: null,
+    som: null,
+    aviso: null,
+    autor: { tipo: 'membro', nome: 'Ana' },
+  } as const
+
+  test('registro-falso: guarda as chamadas e devolve as páginas programadas, na ordem', async () => {
+    const r = criarRegistroFalso()
+    const cursor = { antesEm: ENTRADA.criadoEm, antesId: ENTRADA.id }
+    r.responder({ entradas: [ENTRADA], cursor, cheia: true }, new ErroDoAoVivo('rede'))
+    expect(await r.leitor.pagina(EPISODIO, null)).toEqual({ entradas: [ENTRADA], cursor, cheia: true })
+    await expect(r.leitor.pagina(EPISODIO, cursor)).rejects.toMatchObject({ motivo: 'rede' })
+    // sem resposta programada: página vazia, sem cursor
+    expect(await r.leitor.pagina(EPISODIO, cursor)).toEqual({ entradas: [], cursor: null, cheia: false })
+    expect(r.chamadas).toEqual([
+      { episodioId: EPISODIO, cursor: null },
+      { episodioId: EPISODIO, cursor },
+      { episodioId: EPISODIO, cursor },
+    ])
+    // o ao vivo vazio traz um leitor do registro sem nada
+    expect(await aoVivoVazio().registro.pagina(EPISODIO, null)).toEqual({ entradas: [], cursor: null, cheia: false })
+  })
+
+  test('canal-falso-entrega-a-versao-recusada: presença e estado com forma nova chegam só às alças da versão', async () => {
+    const f = criarCanalFalso()
+    const estudio = f.canais(EU).estudio()
+    const estado = f.canais(EU).estado(EPISODIO)
+    const presentes = vi.fn()
+    const versoes = vi.fn()
+    const estados = vi.fn()
+    const doEstado = vi.fn()
+    estudio.aoMudarPresenca(presentes)
+    estudio.aoVersoes(versoes)
+    estado.aoEstado(estados)
+    estado.aoVersaoDoEstado(doEstado)
+    await vi.waitFor(() => expect(f.abertos()).toEqual(['estudio', `episodio:${EPISODIO}:estado`]))
+    // a presença de um deploy futuro (chave nova): o leitor estrito recusa, a versão chega
+    f.sincronizarPresenca('estudio', { [OUTRO]: [{ tipo: 'obs_palco', dispositivoId: DISP, versao: 'c0ffee1', obs: null, novo: 1 }] })
+    f.entregar(`episodio:${EPISODIO}:estado`, 'estado', { versao: 'c0ffee1', formaNova: true, remetente: OUTRO })
+    // espera por condição (VER-068): os ouvintes do canal falso saem por `queueMicrotask`
+    await vi.waitFor(() => expect(doEstado.mock.calls).toEqual([['c0ffee1']]))
+    await vi.waitFor(() => expect(versoes.mock.calls.at(-1)).toEqual([[{ usuario: OUTRO, versao: 'c0ffee1' }]]))
+    expect(presentes.mock.calls.at(-1)).toEqual([[]])
+    expect(estados).not.toHaveBeenCalled()
   })
 })

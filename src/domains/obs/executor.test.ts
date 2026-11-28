@@ -77,7 +77,7 @@ const esvaziar = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
-function montar(o: { obs?: ReturnType<typeof obsFalso>; ws?: ObsWebsocket | null; som?: boolean } = {}) {
+function montar(o: { obs?: ReturnType<typeof obsFalso>; ws?: ObsWebsocket | null; som?: boolean; cadastradas?: () => readonly string[] | null } = {}) {
   const falso = o.obs ?? obsFalso()
   const relogio = relogioFalso()
   const pagina: string[] = []
@@ -94,7 +94,7 @@ function montar(o: { obs?: ReturnType<typeof obsFalso>; ws?: ObsWebsocket | null
     ocultarAviso: () => {
       pagina.push('ocultar')
     },
-    agendar: relogio.agendar,
+    agendar: relogio.agendar, cenasCadastradas: o.cadastradas ?? (() => null), // E6 (PLA-007, D8): os `nome_obs` do palco
   })
   return { executor, falso, relogio, pagina }
 }
@@ -314,7 +314,7 @@ describe('executor do OBS (Integração OBS, D1, D9, D10)', () => {
     s.nivel = 5
     expect(executor.situacao().nivel).toBe(4)
     // sem websocket, o motivo informado vai para a situação (nunca a senha)
-    const semWs = criarExecutorObs({ obs: obsFalso().obs, ws: null, estadoDoWebsocket: 'senha_errada', tocarSom: async () => true, mostrarAviso: () => {}, ocultarAviso: () => {}, agendar: () => {} })
+    const semWs = criarExecutorObs({ obs: obsFalso().obs, ws: null, estadoDoWebsocket: 'senha_errada', tocarSom: async () => true, mostrarAviso: () => {}, ocultarAviso: () => {}, agendar: () => {}, cenasCadastradas: () => null })
     expect(semWs.situacao().websocket).toBe('senha_errada')
     expect((await semWs.atualizarSituacao()).versaoObs).toBeNull()
   })
@@ -324,7 +324,7 @@ describe('executor do OBS (Integração OBS, D1, D9, D10)', () => {
     const ws = wsFalso()
     ws.estado.conectado = false
     let fora: 'desligado' | 'senha_errada' | 'sem_conexao' = 'desligado'
-    const executor = criarExecutorObs({ obs: obsFalso().obs, ws: ws.ws, estadoDoWebsocket: () => fora, tocarSom: async () => true, mostrarAviso: () => {}, ocultarAviso: () => {}, agendar: () => {} })
+    const executor = criarExecutorObs({ obs: obsFalso().obs, ws: ws.ws, estadoDoWebsocket: () => fora, tocarSom: async () => true, mostrarAviso: () => {}, ocultarAviso: () => {}, agendar: () => {}, cenasCadastradas: () => null })
     expect(executor.situacao().websocket).toBe('desligado')
     fora = 'senha_errada'
     expect(executor.situacao().websocket).toBe('senha_errada')
@@ -377,5 +377,75 @@ describe('executor do OBS (Integração OBS, D1, D9, D10)', () => {
     await executor.atualizarSituacao()
     falso.estado.disponivel = true
     expect(executor.cenaAtual()).toBeNull()
+  })
+})
+
+describe('cenas cadastradas no OBS (PLA-007, D8; Tarefa 4)', () => {
+  test('cenas-ausentes: conta as cadastradas que o OBS não tem, lidas só em atualizarSituacao', async () => {
+    let cadastradas: readonly string[] | null = ['A', 'B']
+    let lidasDoPalco = 0
+    const falso = obsFalso({ cenas: ['A'] })
+    const { executor } = montar({
+      obs: falso,
+      cadastradas: () => {
+        lidasDoPalco++
+        return cadastradas
+      },
+    })
+    // antes da primeira leitura, não se sabe
+    expect(executor.situacao().cenasAusentes).toBeNull()
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBe(1)
+    falso.estado.cenas = ['A', 'B', 'C'] // a cena a mais no OBS não conta
+    // `situacao()` não lê de novo: só a próxima `atualizarSituacao` (a cadência do palco, E3)
+    expect(executor.situacao().cenasAusentes).toBe(1)
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBe(0)
+    falso.estado.cenas = []
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBe(2)
+    // nome exato: maiúscula e espaço contam como outra cena; cadastrada repetida conta uma vez
+    falso.estado.cenas = ['a', 'B ']
+    cadastradas = ['A', 'B', 'A']
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBe(2)
+    // nenhuma cadastrada: nada a faltar
+    cadastradas = []
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBe(0)
+    const leituras = lidasDoPalco
+    for (let i = 0; i < 5; i++) executor.situacao()
+    expect(lidasDoPalco).toBe(leituras)
+  })
+
+  test.each<[string, Parameters<typeof obsFalso>[0], (() => readonly string[] | null) | undefined]>([
+    ['obs.cenas() nulo', { cenas: null }, () => ['A']],
+    ['nível READ_OBS (abaixo de READ_USER)', { nivel: 1, cenas: ['A'] }, () => ['A', 'B']],
+    ['nível desconhecido', { nivel: null, cenas: ['A'] }, () => ['A', 'B']],
+    ['cenasCadastradas() nulo (palco sem carga)', { cenas: ['A'] }, () => null],
+    ['sem OBS', { disponivel: false, cenas: ['A'] }, () => ['A', 'B']],
+  ])('cenas-ausentes: %s → null', async (_nome, obs, cadastradas) => {
+    const falso = obsFalso(obs)
+    let chamadasDeCenas = 0
+    const cenas = falso.obs.cenas
+    falso.obs.cenas = async () => {
+      chamadasDeCenas++
+      return cenas()
+    }
+    const { executor } = montar({ obs: falso, cadastradas })
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBeNull()
+    expect(executor.situacao().cenasAusentes).toBeNull()
+    // abaixo de READ_USER (ou sem OBS) a lista do OBS nem é pedida (getScenes exige READ_USER)
+    if (obs?.nivel === 1 || obs?.nivel === null || obs?.disponivel === false) expect(chamadasDeCenas).toBe(0)
+  })
+
+  test('cenas-ausentes: o OBS some depois da leitura → null; volta com READ_USER → conta de novo', async () => {
+    const falso = obsFalso({ nivel: 2, cenas: ['A'] })
+    const { executor } = montar({ obs: falso, cadastradas: () => ['A', 'B'] })
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBe(1)
+    falso.estado.disponivel = false
+    expect(executor.situacao().cenasAusentes).toBeNull()
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBeNull()
+    falso.estado.disponivel = true
+    expect(executor.situacao().cenasAusentes).toBeNull() // a leitura sem OBS apagou o valor antigo
+    falso.estado.nivel = 1
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBeNull()
+    falso.estado.nivel = 2
+    expect((await executor.atualizarSituacao()).cenasAusentes).toBe(1)
   })
 })

@@ -85,7 +85,7 @@ function canalFalso(o: { rejeitar?: boolean } = {}) {
     fechar: async () => {},
   }
   const estado: CanalDoEstado = {
-    aoEstado: () => () => {},
+    aoEstado: () => () => {}, aoVersaoDoEstado: () => () => {}, // `aoVersaoDoEstado`: E6 (Tarefa 4), o palco não o usa
     aoMudarEstado: () => () => {},
     publicarEstado: (e) => {
       publicados.push(structuredClone(e))
@@ -282,7 +282,7 @@ function montar(
     dados?: Dados
     /** Quem está na presença do `:controle` ao começar (padrão: ANA e BIA, membros). */
     presentes?: string[]
-    recarregarDados?: () => Promise<Dados | null>
+    recarregarDados?: () => Promise<Dados | null>; versao?: string
   } = {},
 ) {
   const canal = canalFalso({ rejeitar: o.rejeitarPublicacao })
@@ -305,7 +305,7 @@ function montar(
     meuUsuario: EU,
     agendarRepeticao: relogio.agendarRepeticao,
     agora: relogio.agora,
-    recarregarDados: o.recarregarDados,
+    recarregarDados: o.recarregarDados, ...(o.versao === undefined ? {} : { versao: o.versao }),
   })
   canal.presenca(o.presentes ?? [ANA, BIA])
   return { palco, canal, gestos, exec, repo, relogio, revogados }
@@ -480,7 +480,7 @@ describe('serviço do palco (D9)', () => {
     expect(m.canal.publicados.length).toBe(inicial + 1)
   })
 
-  test('registro-com-teste', async () => {
+  test('registro-sem-teste (revisão 2, R1-I4): o modo teste não vai na linha; o servidor decide pelo episódio ativo', async () => {
     const m = montar({ modo: 'teste' })
     const [proxima, aviso, som] = [novoId(), novoId(), novoId()]
     m.canal.comando({ id: proxima, acao: 'proxima_cena' }, ANA)
@@ -491,13 +491,13 @@ describe('serviço do palco (D9)', () => {
     m.canal.comando({ id: novoId(), acao: 'som', somId: SOM_INEXISTENTE }, ANA)
     await esvaziar()
     expect(m.repo.registros).toEqual([
-      { episodioId: EPISODIO, comandoId: proxima, origem: 'toque', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, membroId: ANA, teste: true },
-      { episodioId: EPISODIO, comandoId: aviso, origem: 'toque', acao: 'proximo_aviso', cenaId: null, somId: null, avisoId: AVISO_1, membroId: BIA, teste: true },
+      { episodioId: EPISODIO, comandoId: proxima, origem: 'toque', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, membroId: ANA },
+      { episodioId: EPISODIO, comandoId: aviso, origem: 'toque', acao: 'proximo_aviso', cenaId: null, somId: null, avisoId: AVISO_1, membroId: BIA },
     ])
     const aoVivo = montar({ modo: 'ao_vivo' })
     aoVivo.canal.comando({ id: som, acao: 'som', somId: SOM }, ANA)
     await esvaziar()
-    expect(aoVivo.repo.registros).toEqual([{ episodioId: EPISODIO, comandoId: som, origem: 'toque', acao: 'som', cenaId: null, somId: SOM, avisoId: null, membroId: ANA, teste: false }])
+    expect(aoVivo.repo.registros).toEqual([{ episodioId: EPISODIO, comandoId: som, origem: 'toque', acao: 'som', cenaId: null, somId: SOM, avisoId: null, membroId: ANA }])
     expect(aoVivo.palco.estado().modo).toBe('ao_vivo')
     expect(m.palco.estado().modo).toBe('teste')
   })
@@ -837,7 +837,7 @@ describe('palco com gestos (PLA-006, D2, D3, D4, D6)', () => {
     expect(lerEstadoNoAr(m.canal.publicados.at(-1))).not.toBeNull()
     // o autor do registro é o dispositivo que o servidor pôs no payload (nunca o remetente nem um membro)
     expect(m.repo.registros).toEqual([
-      { episodioId: EPISODIO, comandoId: id, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false },
+      { episodioId: EPISODIO, comandoId: id, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, dispositivoId: DISPOSITIVO },
     ])
   })
 
@@ -1343,7 +1343,7 @@ describe('palco com gestos (PLA-006, D2, D3, D4, D6)', () => {
     await esvaziar()
     expect(m.canal.publicados.at(-1)?.ultimo).toEqual({ comandoId: id, acao: 'clipe', resultado: 'ok', motivo: null, origem: 'gesto', gesto: 'ILoveYou' })
     expect(m.repo.registros).toEqual([
-      { episodioId: EPISODIO, comandoId: id, origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false },
+      { episodioId: EPISODIO, comandoId: id, origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO },
     ])
   })
 })
@@ -1405,7 +1405,7 @@ describe('palco e o registro (PLA-007, D2; Tarefa 2)', () => {
     m.gestos.gesto('Victory', { id: gesto })
     await vi.waitFor(() => expect(m.repo.registros).toHaveLength(1))
     expect(m.repo.registros[0]).toEqual({
-      episodioId: EPISODIO, comandoId: gesto, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false,
+      episodioId: EPISODIO, comandoId: gesto, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, dispositivoId: DISPOSITIVO,
     })
     const toque = novoId()
     m.canal.comando({ id: toque, acao: 'som', somId: SOM }, ANA)
@@ -1537,5 +1537,15 @@ describe('palco e o registro (PLA-007, D2; Tarefa 2)', () => {
     await vi.waitFor(() => expect(m.canal.publicados.at(-1)?.ultimo).toMatchObject({ comandoId: segundo, resultado: 'ok' }))
     expect(rel.vezes).toBe(0)
     expect(banco.de(primeiro)).toBe(1)
+  })
+})
+
+describe('versão do app no estado no ar (PLA-007, D7; Tarefa 4)', () => {
+  test('versao-no-estado: o palco publica a versão do build que a rota dá; sem ela, local', async () => {
+    const m = montar({ versao: 'abc1234' })
+    expect(m.palco.estado().versao).toBe('abc1234')
+    m.palco.republicar()
+    await vi.waitFor(() => expect(m.canal.publicados.at(-1)?.versao).toBe('abc1234'))
+    expect(montar().palco.estado().versao).toBe('local')
   })
 })

@@ -436,7 +436,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     expect(screen.queryByText(TEXTO_DA_CAMERA.aguardando_toque)).toBeNull()
     // a presença leva a causa (a aba da Tarefa 6 a mostra), não `aguardando_toque`
     expect(m.d.canal.presencas('estudio')).toEqual([
-      { tipo: 'camera', dispositivoId: DISPOSITIVO, versao: 'local', obs: null, video: { estado: 'sem_video_direto', telaLigada: null, bateria: null } },
+      { tipo: 'camera', dispositivoId: DISPOSITIVO, versao: 'abc1234', obs: null, video: { estado: 'sem_video_direto', telaLigada: null, bateria: null } },
     ])
     await tocar(m)
     await esperar(60_000)
@@ -606,7 +606,7 @@ describe('/camera no ar: tela preta e vídeo (PLA-005, D5–D7, D10, D13)', () =
     const presenca = (estado: EstadoDoVideo, telaLigada: 'travada' | 'sem_trava' | null) => ({
       tipo: 'camera',
       dispositivoId: DISPOSITIVO,
-      versao: 'local',
+      versao: 'abc1234',
       obs: null,
       video: { estado, telaLigada, bateria: null },
     })
@@ -1174,3 +1174,7 @@ describe('/camera no ar: gestos (PLA-006, D5, D8, D10–D12; Tarefa 8)', () => {
     expect(vivos(m)).toBe(1)
   })
 })
+
+// E6 (Tarefa 4, revisão I1): a versão do build simulada (o `vi.mock` sobe para o topo), para o teste não depender de
+// `VERCEL_GIT_COMMIT_SHA` no ambiente e provar que a rota leva a versão da página, não a que ela escreve na presença
+vi.mock('../versao', () => ({ VERSAO_DO_APP: 'abc1234' }))
