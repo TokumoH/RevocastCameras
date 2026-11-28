@@ -7,6 +7,7 @@ import type { LinhaDoMapa } from '../preparacao/gestos'
 import type { Som } from '../preparacao/midia'
 import type { AcaoNoObs, LinhaDoRegistro } from './comandos'
 import type { Comando, EstadoNoAr, MensagemDoEstudio, MotivoDoResultado, PresencaNoEstudio, ResultadoDoComando, SituacaoDoObs } from './mensagens'
+import type { CursorDoRegistro, EntradaDoRegistro } from './registro'
 
 /**
  * Motivos que as telas do ao vivo sabem explicar; os adaptadores traduzem os erros do Supabase para eles (D7: `55000` →
@@ -156,8 +157,21 @@ export interface RepositorioDoPalco {
   gestosLigados(episodioId: string): Promise<boolean>
   /** URL assinada do bucket `midias`, válida por `VALIDADE_NO_PALCO_S` (Tarefa 4); nunca em `console`. */
   urlDoArquivo(caminho: string): Promise<string>
-  /** Insert em `registro_acoes`; a falha não desfaz nem bloqueia a ação (D9). */
+  /**
+   * Grava a linha em `registro_acoes`; a falha não desfaz nem bloqueia a ação (D9). Desde a E6 (PLA-007, D2), a recusa de
+   * uma linha de gesto com `invalido` (`22023`) faz o palco reler as listas com o mapa (sem repetir a linha).
+   */
   registrar(l: LinhaDoRegistro): Promise<void>
+}
+
+/**
+ * Leitura do registro (PLA-007, D5; cliente de membro): `registro_do_episodio`, em páginas de `TAMANHO_DA_PAGINA`, em
+ * `criado_em desc, id desc`, a partir do cursor (`null` = a primeira página). Cada linha passa por `lerEntradaDoRegistro`
+ * (o adaptador é da Tarefa 4: a linha fora da forma é descartada e as outras ficam). Falha → `ErroDoAoVivo` com motivo
+ * fixo (`42501` → `negado`, `22023` → `invalido`, rede → `rede`, resposta que não é lista → `outro`); nunca texto do servidor.
+ */
+export interface LeitorDoRegistro {
+  pagina(episodioId: string, cursor: CursorDoRegistro | null): Promise<EntradaDoRegistro[]>
 }
 
 /** Quem executa as ações no palco (Integração OBS, Tarefa 5). `aovivo` não conhece o OBS (D1). */

@@ -101,9 +101,14 @@ export function resolverComando(c: Comando, ctx: ContextoDoComando): { ok: true;
  */
 export type AutorDoRegistro = { origem: 'toque'; membroId: string } | { origem: 'gesto'; dispositivoId: string }
 
-/** Linha de `registro_acoes` (D9): exatamente as colunas que o adaptador grava. */
+/**
+ * Linha de `registro_acoes` (D9). Desde a E6 (PLA-007, D2), com o `comandoId`: o `id` do comando (no gesto, o `gesto_id`,
+ * D6 do PLA-006), que `registrar_acao` usa para ligar a linha de gesto ao gesto publicado. O `teste` fica até a Tarefa 4
+ * (revisão 2, R1-I4): o insert direto ainda o grava e não manda o `comandoId`; os dois mudam juntos, com a troca para a `rpc`.
+ */
 export type LinhaDoRegistro = {
   episodioId: string
+  comandoId: string
   acao: AcaoDoGesto
   cenaId: string | null
   somId: string | null
@@ -129,9 +134,9 @@ const REGISTRO_DO_COMANDO: Readonly<Record<Comando['acao'], { acao: Exclude<Acao
 
 /**
  * Monta a linha do registro de um comando executado (D9): `origem` e autor vêm de `ctx.autor` (toque → `membroId`, o
- * remetente declarado; gesto → `dispositivoId`, o do servidor; desde a E5, D6), `teste` = modo teste; o alvo vem da ação
- * resolvida (na `proxima_cena`, a cena para onde foi). Comando e ação que não combinam → lança (erro de programação,
- * nunca gravado).
+ * remetente declarado; gesto → `dispositivoId`, o do servidor; desde a E5, D6), `comandoId` = `c.id` (desde a E6, D2),
+ * `teste` = modo teste; o alvo vem da ação resolvida (na `proxima_cena`, a cena para onde foi). Comando e ação que não
+ * combinam → lança (erro de programação, nunca gravado).
  */
 export function linhaDoRegistro(
   c: Comando,
@@ -142,6 +147,7 @@ export function linhaDoRegistro(
   if (esperado.tipo !== a.tipo) throw new Error('Comando e ação do OBS não combinam')
   const base = {
     episodioId: ctx.episodioId,
+    comandoId: c.id,
     acao: esperado.acao,
     cenaId: a.tipo === 'trocar_cena' ? a.cenaId : null,
     somId: a.tipo === 'tocar_som' ? a.somId : null,

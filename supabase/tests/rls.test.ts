@@ -40,6 +40,7 @@ import {
 } from './banco'
 import { COLUNAS_DE_MEU_DISPOSITIVO, FORMA_DO_CODIGO } from '../../src/domains/acesso/dispositivos'
 import { INTERVALO_DO_SERVIDOR_MS } from '../../src/domains/captura/gestos'
+import { LIMITE_DO_REGISTRO } from '../../src/domains/aovivo/registro'
 
 let db: PGlite
 
@@ -4011,6 +4012,15 @@ describe('E3 — pareamento, ao vivo e canais', () => {
       // Controles: as fronteiras 1 e 100 (LIMITE_DO_REGISTRO), com 101 linhas no episódio.
       expect(linhas(await comoSessao(db, ana, LE, [ID_EPISODIO, null, null, 1]))).toHaveLength(1)
       expect(linhas(await comoSessao(db, ana, LE, [ID_EPISODIO, null, null, 100]))).toHaveLength(100)
+    })
+
+    test('e6-limite-igual-ao-do-dominio', async () => {
+      // Teste cruzado (PLA-007, Tarefa 2): o teto de p_limite da função é o LIMITE_DO_REGISTRO do domínio (aovivo/registro.ts),
+      // que a tela usa para pedir as páginas; o domínio não lê arquivo do repositório, então a ligação fica aqui (como o
+      // INTERVALO_DO_SERVIDOR_MS da E5).
+      await semearAcao(db, { quantas: LIMITE_DO_REGISTRO + 1 })
+      expect(linhas(await comoSessao(db, ana, LE, [ID_EPISODIO, null, null, LIMITE_DO_REGISTRO]))).toHaveLength(LIMITE_DO_REGISTRO)
+      expect(codigoDoErro(erro(await comoSessao(db, ana, LE, [ID_EPISODIO, null, null, LIMITE_DO_REGISTRO + 1])))).toBe('22023')
     })
 
     test('e6-funcao-que-libera-tudo-e-pega', async () => {

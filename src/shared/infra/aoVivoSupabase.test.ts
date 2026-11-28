@@ -326,19 +326,19 @@ describe('criarRepositorioDoPalco', () => {
 
   test('palco-registra', async () => {
     const f = criarFalso()
-    await f.palco.registrar({ episodioId: EP, origem: 'toque', acao: 'proximo_aviso', cenaId: null, somId: null, avisoId: 'a1', membroId: UID, teste: true })
+    await f.palco.registrar({ episodioId: EP, comandoId: 'c1', origem: 'toque', acao: 'proximo_aviso', cenaId: null, somId: null, avisoId: 'a1', membroId: UID, teste: true })
     expect(f.tirar()).toEqual([
       ['from', 'registro_acoes'],
       ['insert', { episodio_id: EP, origem: 'toque', acao: 'proximo_aviso', cena_id: null, som_id: null, aviso_id: 'a1', membro_id: UID, teste: true }],
     ])
     f.responder('registro_acoes', { error: { code: '42501', message: 'x' }, status: 403 })
-    expect(await motivoDe(f.palco.registrar({ episodioId: EP, origem: 'toque', acao: 'clipe', cenaId: null, somId: null, avisoId: null, membroId: UID, teste: false }))).toBe('negado')
+    expect(await motivoDe(f.palco.registrar({ episodioId: EP, comandoId: 'c2', origem: 'toque', acao: 'clipe', cenaId: null, somId: null, avisoId: null, membroId: UID, teste: false }))).toBe('negado')
   })
 
   test('palco-registra-gesto (PLA-006, D6): um autor só, o dispositivo do servidor', async () => {
     const f = criarFalso()
     const DISPOSITIVO = '0d000000-0000-4000-8000-0000000000d1'
-    await f.palco.registrar({ episodioId: EP, origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false })
+    await f.palco.registrar({ episodioId: EP, comandoId: 'g1', origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false })
     expect(f.tirar()).toEqual([
       ['from', 'registro_acoes'],
       ['insert', { episodio_id: EP, origem: 'gesto', acao: 'clipe', cena_id: null, som_id: null, aviso_id: null, dispositivo_id: DISPOSITIVO, teste: false }],

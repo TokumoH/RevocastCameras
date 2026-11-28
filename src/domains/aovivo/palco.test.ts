@@ -1,11 +1,11 @@
-import { describe, test, expect } from 'vitest'
+import { describe, test, expect, vi } from 'vitest'
 import { INTERVALO_DO_SERVIDOR_MS, INTERVALO_MS, lerGestoParaOPalco, type GestoRecebido } from '../captura/gestos'
 import type { Gesto, LinhaDoMapa } from '../preparacao/gestos'
 import type { AcaoNoObs, LinhaDoRegistro } from './comandos'
 import type { Comando, EstadoNoAr, MotivoDoResultado, ResultadoDoComando, SituacaoDoObs } from './mensagens'
 import { Revogados, lerEstadoNoAr, lerMensagemDoControle, lerRemetente } from './mensagens'
 import { ESTADO_A_CADA_MS, RELEITURA_MINIMA_MS, criarPalco } from './palco'
-import type { CanalDeGestosDoPalco, CanalDoControle, CanalDoEstado, EstadoDoCanal, ExecutorDeAcoes, RepositorioDoPalco } from './portas'
+import { ErroDoAoVivo, type CanalDeGestosDoPalco, type CanalDoControle, type CanalDoEstado, type EstadoDoCanal, type ExecutorDeAcoes, type MotivoDoAoVivo, type RepositorioDoPalco } from './portas'
 
 const EPISODIO = 'e0000000-0000-4000-8000-000000000001'
 const EU = 'a0000000-0000-4000-8000-0000000000aa'
@@ -481,21 +481,22 @@ describe('serviço do palco (D9)', () => {
 
   test('registro-com-teste', async () => {
     const m = montar({ modo: 'teste' })
-    m.canal.comando({ id: novoId(), acao: 'proxima_cena' }, ANA)
+    const [proxima, aviso, som] = [novoId(), novoId(), novoId()]
+    m.canal.comando({ id: proxima, acao: 'proxima_cena' }, ANA)
     await esvaziar()
-    m.canal.comando({ id: novoId(), acao: 'aviso', avisoId: AVISO_1 }, BIA)
+    m.canal.comando({ id: aviso, acao: 'aviso', avisoId: AVISO_1 }, BIA)
     await esvaziar()
     m.canal.comando({ id: novoId(), acao: 'cena', cenaId: SOM_INEXISTENTE }, ANA)
     m.canal.comando({ id: novoId(), acao: 'som', somId: SOM_INEXISTENTE }, ANA)
     await esvaziar()
     expect(m.repo.registros).toEqual([
-      { episodioId: EPISODIO, origem: 'toque', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, membroId: ANA, teste: true },
-      { episodioId: EPISODIO, origem: 'toque', acao: 'proximo_aviso', cenaId: null, somId: null, avisoId: AVISO_1, membroId: BIA, teste: true },
+      { episodioId: EPISODIO, comandoId: proxima, origem: 'toque', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, membroId: ANA, teste: true },
+      { episodioId: EPISODIO, comandoId: aviso, origem: 'toque', acao: 'proximo_aviso', cenaId: null, somId: null, avisoId: AVISO_1, membroId: BIA, teste: true },
     ])
     const aoVivo = montar({ modo: 'ao_vivo' })
-    aoVivo.canal.comando({ id: novoId(), acao: 'som', somId: SOM }, ANA)
+    aoVivo.canal.comando({ id: som, acao: 'som', somId: SOM }, ANA)
     await esvaziar()
-    expect(aoVivo.repo.registros).toEqual([{ episodioId: EPISODIO, origem: 'toque', acao: 'som', cenaId: null, somId: SOM, avisoId: null, membroId: ANA, teste: false }])
+    expect(aoVivo.repo.registros).toEqual([{ episodioId: EPISODIO, comandoId: som, origem: 'toque', acao: 'som', cenaId: null, somId: SOM, avisoId: null, membroId: ANA, teste: false }])
     expect(aoVivo.palco.estado().modo).toBe('ao_vivo')
     expect(m.palco.estado().modo).toBe('teste')
   })
@@ -835,7 +836,7 @@ describe('palco com gestos (PLA-006, D2, D3, D4, D6)', () => {
     expect(lerEstadoNoAr(m.canal.publicados.at(-1))).not.toBeNull()
     // o autor do registro é o dispositivo que o servidor pôs no payload (nunca o remetente nem um membro)
     expect(m.repo.registros).toEqual([
-      { episodioId: EPISODIO, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false },
+      { episodioId: EPISODIO, comandoId: id, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false },
     ])
   })
 
@@ -1341,7 +1342,199 @@ describe('palco com gestos (PLA-006, D2, D3, D4, D6)', () => {
     await esvaziar()
     expect(m.canal.publicados.at(-1)?.ultimo).toEqual({ comandoId: id, acao: 'clipe', resultado: 'ok', motivo: null, origem: 'gesto', gesto: 'ILoveYou' })
     expect(m.repo.registros).toEqual([
-      { episodioId: EPISODIO, origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false },
+      { episodioId: EPISODIO, comandoId: id, origem: 'gesto', acao: 'clipe', cenaId: null, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false },
     ])
+  })
+})
+
+describe('palco e o registro (PLA-007, D2; Tarefa 2)', () => {
+  /** Victory muda de `proxima_cena` para `marcador` no painel: o mapa novo do banco (revisão 2, R1-I3). */
+  const MAPA_NOVO: LinhaDoMapa[] = MAPA.map((l) => (l.gesto === 'Victory' ? { ...l, acao: 'marcador' } : l))
+
+  /**
+   * `registrar` falso, posto no repositório depois de montar: `responder` diz o que fazer com cada linha (`null` grava,
+   * um motivo rejeita com `ErroDoAoVivo`, `pendurar` nunca responde). Cada rejeição conta quando o `.catch` do palco termina
+   * (`tratadas`), para os testes esperarem por condição (VER-068) e só depois conferirem que nenhuma releitura saiu.
+   */
+  function registroFalso(m: ReturnType<typeof montar>, responder: (l: LinhaDoRegistro) => MotivoDoAoVivo | 'pendurar' | null) {
+    const chamadas: LinhaDoRegistro[] = []
+    const gravadas: string[] = []
+    let tratadas = 0
+    m.repo.repo.registrar = (l) => {
+      chamadas.push(l)
+      const r = responder(l)
+      if (r === 'pendurar') return new Promise<void>(() => {})
+      if (r === null) {
+        gravadas.push(l.comandoId)
+        return Promise.resolve()
+      }
+      const p = Promise.reject(new ErroDoAoVivo(r))
+      const catchOriginal = p.catch.bind(p)
+      p.catch = ((f?: (e: unknown) => unknown) =>
+        catchOriginal((e: unknown) => {
+          try {
+            return f?.(e)
+          } finally {
+            tratadas++
+          }
+        })) as typeof p.catch
+      return p
+    }
+    return {
+      chamadas,
+      gravadas,
+      tratadas: () => tratadas,
+      /** Quantas vezes `registrar` foi chamado para o comando `id`. */
+      de: (id: string) => chamadas.filter((l) => l.comandoId === id).length,
+    }
+  }
+
+  /** O banco recusa com `invalido` a linha de gesto com a ação do mapa antigo (Victory → `proxima_cena`); o resto grava. */
+  const bancoComMapaNovo = (l: LinhaDoRegistro): MotivoDoAoVivo | null => (l.origem === 'gesto' && l.acao === 'proxima_cena' ? 'invalido' : null)
+
+  /** Releitura que conta e devolve a carga dada (padrão: o mapa novo). */
+  function releitura(carga: Dados = ligados(MAPA_NOVO)) {
+    const r = { vezes: 0, recarregar: async (): Promise<Dados | null> => (r.vezes++, carga) }
+    return r
+  }
+
+  test('palco-registra-com-o-comando: gesto Victory → registrar com comandoId = id do gesto; toque → id do comando', async () => {
+    const m = montar({ dados: ligados() })
+    const gesto = novoId()
+    m.gestos.gesto('Victory', { id: gesto })
+    await vi.waitFor(() => expect(m.repo.registros).toHaveLength(1))
+    expect(m.repo.registros[0]).toEqual({
+      episodioId: EPISODIO, comandoId: gesto, origem: 'gesto', acao: 'proxima_cena', cenaId: CENA_A, somId: null, avisoId: null, dispositivoId: DISPOSITIVO, teste: false,
+    })
+    const toque = novoId()
+    m.canal.comando({ id: toque, acao: 'som', somId: SOM }, ANA)
+    await vi.waitFor(() => expect(m.repo.registros).toHaveLength(2))
+    expect(m.repo.registros[1].comandoId).toBe(toque)
+  })
+
+  test.each(['rejeitado', 'pendurado'] as const)('registrar-falho-nao-bloqueia: registrar %s → o estado foi publicado e o próximo comando executa', async (como) => {
+    const m = montar()
+    const banco = registroFalso(m, () => (como === 'pendurado' ? 'pendurar' : 'rede'))
+    const primeiro = novoId()
+    m.canal.comando({ id: primeiro, acao: 'cena', cenaId: CENA_B }, ANA)
+    await vi.waitFor(() =>
+      expect(m.canal.publicados.at(-1)?.ultimo).toEqual({ comandoId: primeiro, acao: 'cena', resultado: 'ok', motivo: null, origem: 'toque', gesto: null }),
+    )
+    expect(m.canal.publicados.at(-1)?.cenaObs).toBe('Conversa')
+    const segundo = novoId()
+    m.canal.comando({ id: segundo, acao: 'som', somId: SOM }, ANA)
+    await vi.waitFor(() =>
+      expect(m.canal.publicados.at(-1)?.ultimo).toEqual({ comandoId: segundo, acao: 'som', resultado: 'ok', motivo: null, origem: 'toque', gesto: null }),
+    )
+    expect(m.exec.executadas).toEqual([
+      { tipo: 'trocar_cena', nomeObs: 'Conversa', cenaId: CENA_B },
+      { tipo: 'tocar_som', somId: SOM, volume: 0.8 },
+    ])
+    expect(banco.chamadas.map((l) => l.comandoId)).toEqual([primeiro, segundo])
+  })
+
+  test('registro-recusado-rele-o-mapa (a): fora da janela, a recusa invalido de um gesto relê uma vez e o mapa novo vale para o gesto seguinte (d: sem repetir a linha)', async () => {
+    const rel = releitura()
+    const m = montar({ dados: ligados(), recarregarDados: rel.recarregar })
+    const banco = registroFalso(m, bancoComMapaNovo)
+    const velho = novoId()
+    m.gestos.gesto('Victory', { id: velho })
+    await vi.waitFor(() => expect(banco.tratadas()).toBe(1))
+    // a ação aconteceu no OBS com o mapa antigo, o estado saiu com ok, e a recusa abriu uma releitura
+    expect(m.exec.executadas).toEqual([{ tipo: 'trocar_cena', nomeObs: 'Abertura', cenaId: CENA_A }])
+    expect(m.canal.publicados.at(-1)?.ultimo).toEqual({ comandoId: velho, acao: 'proxima_cena', resultado: 'ok', motivo: null, origem: 'gesto', gesto: 'Victory' })
+    expect(rel.vezes).toBe(1)
+    await m.palco.recarregarListas() // a releitura em curso (nenhuma nova: o relógio não andou)
+    expect(rel.vezes).toBe(1)
+    m.relogio.avancar(INTERVALO_DO_SERVIDOR_MS)
+    const novo = novoId()
+    m.gestos.gesto('Victory', { id: novo })
+    await vi.waitFor(() => expect(banco.gravadas).toEqual([novo]))
+    expect(m.exec.executadas.at(-1)).toEqual({ tipo: 'marcar', nome: expect.stringMatching(/^Episódio de teste \d\d:\d\d:\d\d$/) })
+    expect(banco.chamadas.at(-1)).toMatchObject({ comandoId: novo, origem: 'gesto', acao: 'marcador' })
+    // (d) a linha recusada não é repetida, nem depois da releitura nem com o gesto seguinte
+    expect([banco.de(velho), banco.de(novo), rel.vezes]).toEqual([1, 1, 1])
+  })
+
+  test('registro-recusado-rele-o-mapa (b): dentro da janela de RELEITURA_MINIMA_MS a recusa não relê; no fim dela, relê', async () => {
+    const rel = releitura(ligados()) // o mapa do palco não muda: o banco continua recusando
+    const m = montar({ dados: ligados(), recarregarDados: rel.recarregar })
+    const banco = registroFalso(m, bancoComMapaNovo)
+    m.canal.entrar() // releitura em T0
+    await m.palco.recarregarListas()
+    expect(rel.vezes).toBe(1)
+    m.relogio.avancar(RELEITURA_MINIMA_MS - 1)
+    const dentro = novoId()
+    m.gestos.gesto('Victory', { id: dentro })
+    await vi.waitFor(() => expect(banco.tratadas()).toBe(1))
+    expect(rel.vezes).toBe(1)
+    m.relogio.avancar(INTERVALO_DO_SERVIDOR_MS) // T0 + 5 s + 2,5 s - 1 ms: fora da janela e fora do intervalo do gesto
+    const fora = novoId()
+    m.gestos.gesto('Victory', { id: fora })
+    await vi.waitFor(() => expect(banco.tratadas()).toBe(2))
+    expect(rel.vezes).toBe(2)
+    expect([banco.de(dentro), banco.de(fora)]).toEqual([1, 1])
+  })
+
+  test('registro-recusado-rele-o-mapa (b2): a recusa em T0 + RELEITURA_MINIMA_MS exatos relê', async () => {
+    const rel = releitura(ligados())
+    const m = montar({ dados: ligados(), recarregarDados: rel.recarregar })
+    const banco = registroFalso(m, bancoComMapaNovo)
+    m.canal.entrar()
+    await m.palco.recarregarListas()
+    m.relogio.avancar(RELEITURA_MINIMA_MS)
+    m.gestos.gesto('Victory')
+    await vi.waitFor(() => expect(banco.tratadas()).toBe(1))
+    expect(rel.vezes).toBe(2)
+  })
+
+  test('registro-recusado-rele-o-mapa (c): com uma releitura em curso, a recusa não abre outra; o estado e o próximo comando não esperam', async () => {
+    let soltar: (d: Dados | null) => void = () => {}
+    let vezes = 0
+    const m = montar({
+      dados: ligados(),
+      recarregarDados: () => {
+        vezes++
+        return new Promise<Dados | null>((r) => {
+          soltar = r
+        })
+      },
+    })
+    const banco = registroFalso(m, bancoComMapaNovo)
+    m.canal.entrar() // releitura pendurada
+    expect(vezes).toBe(1)
+    const gesto = novoId()
+    m.gestos.gesto('Victory', { id: gesto })
+    await vi.waitFor(() => expect(banco.tratadas()).toBe(1))
+    expect(vezes).toBe(1)
+    expect(m.canal.publicados.at(-1)?.ultimo).toMatchObject({ comandoId: gesto, resultado: 'ok', origem: 'gesto' })
+    const toque = novoId()
+    m.canal.comando({ id: toque, acao: 'clipe' }, ANA)
+    await vi.waitFor(() => expect(m.canal.publicados.at(-1)?.ultimo).toMatchObject({ comandoId: toque, resultado: 'ok', origem: 'toque' }))
+    expect(banco.gravadas).toEqual([toque])
+    soltar(ligados(MAPA_NOVO))
+    await m.palco.recarregarListas()
+    expect([vezes, banco.de(gesto)]).toEqual([1, 1])
+  })
+
+  test.each<[string, 'toque' | 'gesto', MotivoDoAoVivo]>([
+    ['toque recusado com invalido', 'toque', 'invalido'],
+    ['gesto recusado com rede', 'gesto', 'rede'],
+    ['gesto recusado com limite', 'gesto', 'limite'],
+    ['gesto recusado com negado', 'gesto', 'negado'],
+  ])('registro-recusado-rele-o-mapa (e): %s → nenhuma releitura; o estado e o próximo comando seguem', async (_caso, origem, motivo) => {
+    const rel = releitura()
+    const m = montar({ dados: ligados(), recarregarDados: rel.recarregar })
+    const banco = registroFalso(m, (l) => (l.origem === origem ? motivo : null))
+    const primeiro = novoId()
+    if (origem === 'toque') m.canal.comando({ id: primeiro, acao: 'proxima_cena' }, ANA)
+    else m.gestos.gesto('Victory', { id: primeiro })
+    await vi.waitFor(() => expect(banco.tratadas()).toBe(1))
+    expect(m.canal.publicados.at(-1)?.ultimo).toMatchObject({ comandoId: primeiro, acao: 'proxima_cena', resultado: 'ok', origem })
+    const segundo = novoId()
+    m.canal.comando({ id: segundo, acao: 'som', somId: SOM }, BIA)
+    await vi.waitFor(() => expect(m.canal.publicados.at(-1)?.ultimo).toMatchObject({ comandoId: segundo, resultado: 'ok' }))
+    expect(rel.vezes).toBe(0)
+    expect(banco.de(primeiro)).toBe(1)
   })
 })

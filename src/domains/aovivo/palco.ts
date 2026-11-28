@@ -2,7 +2,7 @@ import { INTERVALO_DO_SERVIDOR_MS, ehGesto, type GestoRecebido } from '../captur
 import type { Gesto } from '../preparacao/gestos'
 import { comandoDoGesto, linhaDoRegistro, resolverComando, type AcaoNoObs, type MotivoDaRecusa } from './comandos'
 import { UUID, lerComando, lerEstadoNoAr, type Comando, type EstadoNoAr, type MotivoDoResultado, type ResultadoDoComando, type Revogados } from './mensagens'
-import type { CanalDeGestosDoPalco, CanalDoControle, CanalDoEstado, ExecutorDeAcoes, RepositorioDoPalco } from './portas'
+import { ErroDoAoVivo, type CanalDeGestosDoPalco, type CanalDoControle, type CanalDoEstado, type ExecutorDeAcoes, type RepositorioDoPalco } from './portas'
 
 /** O palco republica o estado no ar a cada 30 s, além de depois de cada mudança e quando alguém entra (DES-001 §8, D9). */
 export const ESTADO_A_CADA_MS = 30_000
@@ -112,7 +112,9 @@ function copiar(e: EstadoNoAr): EstadoNoAr {
  *    sobra → estado publicado, nada executado e nada registrado;
  * 4. executa (`ExecutorDeAcoes`); o clipe publica `pendente` antes de esperar;
  * 5. atualiza o estado (cena do OBS, aviso no ar e o prazo dele, último resultado) e o publica;
- * 6. com `ok`, grava `registro_acoes` (`linhaDoRegistro`); a falha ao gravar não desfaz nem bloqueia nada.
+ * 6. com `ok`, grava `registro_acoes` (`linhaDoRegistro`, com o `comandoId`); a falha ao gravar não desfaz nem bloqueia
+ *    nada; desde a E6 (PLA-007, D2), a recusa `invalido` de uma linha de gesto relê as listas com o mapa (`reler()`), e a
+ *    linha recusada não é repetida.
  * Comandos diferentes não esperam um pelo outro (um clipe pendente não segura uma troca de cena).
  * Desde a E5 (PLA-006, D2, D3, D4, D6), também cada gesto recebido em `gestos:<uid do palco>` (o único caminho dele):
  * a. confere de novo a forma (`gestoConferido`) e o remetente (uuid posto pelo servidor); inválido → descartado;
@@ -309,7 +311,11 @@ export function criarPalco(d: DependenciasDoPalco): {
     if (r.resultado === 'ok') {
       const autor = autoria.origem === 'toque' ? { origem: 'toque' as const, membroId: autoria.membroId } : { origem: 'gesto' as const, dispositivoId: autoria.dispositivoId }
       const linha = linhaDoRegistro(c, acao, { episodioId: d.episodio.id, modo: d.episodio.modo, autor })
-      d.repo.registrar(linha).catch(() => {})
+      // PLA-007, D2 (revisão 2, R1-I3; revisão 3, R2-I1): o banco recusa (`invalido`) a linha de gesto cuja ação não é a do
+      // mapa dele; o palco só relê as listas com o mapa (`reler()`: uma por vez, no máximo uma a cada 5 s), sem repetir a linha
+      d.repo.registrar(linha).catch((e: unknown) => {
+        if (linha.origem === 'gesto' && e instanceof ErroDoAoVivo && e.motivo === 'invalido' && !parado) void reler()
+      })
     }
   }
 
