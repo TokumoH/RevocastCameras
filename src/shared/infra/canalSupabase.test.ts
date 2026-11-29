@@ -1176,12 +1176,12 @@ describe('versão das mensagens recusadas (PLA-007, D7)', () => {
     expect(versoes).not.toHaveBeenCalled()
     m.rodar()
     expect(estados).not.toHaveBeenCalled()
-    expect(versoes.mock.calls).toEqual([['c0ffee1']])
+    expect(versoes.mock.calls).toEqual([['c0ffee1', OUTRO]]) // com o remetente (VER-078, I1)
     // o estado válido chega às duas
     m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, remetente: OUTRO })
     m.rodar()
     expect(estados.mock.calls).toEqual([[ESTADO, OUTRO]])
-    expect(versoes.mock.calls).toEqual([['c0ffee1'], ['local']])
+    expect(versoes.mock.calls).toEqual([['c0ffee1', OUTRO], ['local', OUTRO]])
     // a versão só vem do evento `estado` com remetente: outro evento, sem remetente ou de outro tópico não passa
     m.rt.emitirBroadcast(t, 'comando', { ...ESTADO, versao: 'ddddddd', remetente: OUTRO })
     m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, versao: 'ddddddd' })
@@ -1190,7 +1190,7 @@ describe('versão das mensagens recusadas (PLA-007, D7)', () => {
     m.rt.emitirBroadcast(m.rt.canal(TOPICO_CONTROLE), 'estado', { ...ESTADO, versao: 'eeeeeee', remetente: OUTRO })
     void controle
     m.rodar()
-    expect(versoes.mock.calls).toEqual([['c0ffee1'], ['local']])
+    expect(versoes.mock.calls).toEqual([['c0ffee1', OUTRO], ['local', OUTRO]])
   })
 
   test('versao-so-o-campo', async () => {
@@ -1242,7 +1242,7 @@ describe('versão das mensagens recusadas (PLA-007, D7)', () => {
     expect(doEstado).not.toHaveBeenCalled()
     m.rt.emitirBroadcast(t, 'estado', { ...ESTADO, versao: 'abcdef0', segredo: 'nao-vaza', remetente: OUTRO })
     m.rodar()
-    expect(doEstado.mock.calls).toEqual([['abcdef0']])
+    expect(doEstado.mock.calls).toEqual([['abcdef0', OUTRO]]) // só a versão e o remetente
   })
 
   test('versoes-na-inscricao: quem se inscreve com o canal conectado recebe as versões atuais', async () => {

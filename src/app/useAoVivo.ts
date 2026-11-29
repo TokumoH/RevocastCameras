@@ -77,7 +77,7 @@ export interface AoVivo {
   /**
    * A `versao` do último estado do palco **deste** episódio que chegou pelo `:estado` (PLA-007, D7; revisão 3, R2-N2), lida
    * pela alça `aoVersaoDoEstado` (inclusive a de um estado que o leitor estrito recusou); `null` sem nenhum e zerada na
-   * troca de episódio, como o `estadoNoAr`.
+   * troca de episódio, como o `estadoNoAr`. A de um remetente revogado não entra (VER-078, I1).
    */
   versaoDoPalco: Versao | null
 }
@@ -302,11 +302,14 @@ export function useAoVivo(d: {
   }, [topicoDoEstado, episodioId, revogados])
 
   // PLA-007, D7: só a versão de cada estado deste tópico, inclusive a de um estado recusado pelo leitor estrito (o adaptador
-  // já leu pelo leitor tolerante); nada mais passa por aqui (nem estado no ar, nem comando)
+  // já leu pelo leitor tolerante); nada mais passa por aqui (nem estado no ar, nem comando). A versão de um remetente revogado
+  // é descartada como o estado dele, ao lado (VER-078, I1; DES-001 §8): o palco antigo não acende o aviso de versão
   useEffect(() => {
     if (topicoDoEstado === null || episodioId === null) return
-    return topicoDoEstado.aoVersaoDoEstado((v) => setVersaoDoPalco(v))
-  }, [topicoDoEstado, episodioId])
+    return topicoDoEstado.aoVersaoDoEstado((v, remetente) => {
+      if (!revogados.contem(remetente)) setVersaoDoPalco(v)
+    })
+  }, [topicoDoEstado, episodioId, revogados])
 
   // --- envio ---
   const canal = episodioId === null ? estadoDoEstudio : pior(pior(estadoDoEstudio, estadoDoControle), estadoDoTopicoDoEstado)
@@ -409,9 +412,15 @@ export function useAoVivo(d: {
         if (ligada && visivel()) void sondar().then(agendar)
       }, CONSULTA_DO_PROJETO_MS)
     }
+    // de volta à página com uma sonda pendente ("Conferir agora", ou a do timer): a próxima sai depois da resposta dela
+    // (VER-078, I2); sem isso, a de "Conferir agora" não encadeava o agendamento e a sonda periódica parava de vez
     const aoMudarVisibilidade = () => {
       if (!visivel()) parar()
-      else if (agendada === null && sondaPendente.current === null) agendar()
+      else if (agendada === null) {
+        const pendente = sondaPendente.current
+        if (pendente === null) agendar()
+        else void pendente.then(agendar)
+      }
     }
     document.addEventListener('visibilitychange', aoMudarVisibilidade)
     agendar()

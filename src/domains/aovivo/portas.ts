@@ -87,8 +87,11 @@ export interface CanalDoControle {
 export interface CanalDoEstado {
   /** Só o evento `estado` deste tópico (`lerMensagemDoEstado`): um `comando` forjado aqui é descartado. */
   aoEstado(f: (e: EstadoNoAr, remetente: string) => void): () => void
-  /** Só a `versao` do evento `estado` com remetente (D7), lida antes do leitor estrito: chega também a de um estado recusado. */
-  aoVersaoDoEstado(f: (versao: Versao) => void): () => void
+  /**
+   * Só a `versao` do evento `estado` com remetente (D7), lida antes do leitor estrito: chega também a de um estado recusado.
+   * Desde o VER-078 (I1), com o remetente, para quem lê descartar o de uma sessão revogada (DES-001 §8), como em `aoEstado`.
+   */
+  aoVersaoDoEstado(f: (versao: Versao, remetente: string) => void): () => void
   aoMudarEstado(f: (e: EstadoDoCanal) => void): () => void
   publicarEstado(e: EstadoNoAr): Promise<RespostaDoEnvio>
   fechar(): Promise<void>

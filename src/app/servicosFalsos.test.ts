@@ -361,7 +361,7 @@ describe('falsos do registro e da versão (PLA-007, D5, D7; Tarefa 4)', () => {
     f.sincronizarPresenca('estudio', { [OUTRO]: [{ tipo: 'obs_palco', dispositivoId: DISP, versao: 'c0ffee1', obs: null, novo: 1 }] })
     f.entregar(`episodio:${EPISODIO}:estado`, 'estado', { versao: 'c0ffee1', formaNova: true, remetente: OUTRO })
     // espera por condição (VER-068): os ouvintes do canal falso saem por `queueMicrotask`
-    await vi.waitFor(() => expect(doEstado.mock.calls).toEqual([['c0ffee1']]))
+    await vi.waitFor(() => expect(doEstado.mock.calls).toEqual([['c0ffee1', OUTRO]])) // com o remetente (VER-078, I1)
     await vi.waitFor(() => expect(versoes.mock.calls.at(-1)).toEqual([[{ usuario: OUTRO, versao: 'c0ffee1' }]]))
     expect(presentes.mock.calls.at(-1)).toEqual([[]])
     expect(estados).not.toHaveBeenCalled()

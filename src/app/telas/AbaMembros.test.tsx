@@ -270,6 +270,12 @@ describe('aba Membros', () => {
     rerender(<AbaMembros repo={repo} usuario={usuario} reavaliar={() => {}} />)
     await new Promise((r) => setTimeout(r, 0))
     expect(listarPermitidos).toHaveBeenCalledTimes(1)
+    // controle positivo com a mesma espera (VER-078, N3): um repositório novo relê dentro dela; se a leitura ganhar uma
+    // volta a mais do que a espera cobre, este passo falha, e a contagem acima não passa sem conferir nada
+    rerender(<AbaMembros repo={{ ...repo }} usuario={usuario} reavaliar={() => {}} />)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(listarPermitidos).toHaveBeenCalledTimes(2)
+    await screen.findByRole('table')
   })
 
   test('clique-duplo-escreve-uma-vez', async () => {

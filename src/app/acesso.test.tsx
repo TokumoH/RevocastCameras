@@ -18,13 +18,18 @@ function abrir(caminho: string, f: Falsos, extra: Partial<Dependencias> = {}) {
   return render(<App caminho={caminho} dependencias={f.dependencias({ origem: ORIGEM, ...extra })} />)
 }
 
-/** Espera a avaliação de número `n` começar e deixa as promessas e os `setTimeout(0)` pendentes terminarem. */
-async function esperarAvaliacoes(f: Falsos, n: number) {
-  await waitFor(() => expect(f.chamadas.usuarioAtual).toBe(n))
+/** Deixa as promessas e os `setTimeout(0)` pendentes terminarem (dois `setTimeout(0)` dentro do `act`). */
+async function esvaziar() {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0))
     await new Promise((r) => setTimeout(r, 0))
   })
+}
+
+/** Espera a avaliação de número `n` começar e deixa as promessas e os `setTimeout(0)` pendentes terminarem. */
+async function esperarAvaliacoes(f: Falsos, n: number) {
+  await waitFor(() => expect(f.chamadas.usuarioAtual).toBe(n))
+  await esvaziar()
 }
 
 const ana = usuarioGoogle('ana@revocast.test')
@@ -158,15 +163,21 @@ describe('entrada e guarda', () => {
     for (const [nome, inicial, texto] of casos) {
       const f = criarFalsos(inicial)
       f.segurarSair()
+      // sentinela (VER-078, N3): um ouvinte da sessão inscrito antes da página; os ouvintes são chamados juntos, então
+      // quando ele conta o SIGNED_OUT, o da página também já pediu a reavaliação
+      let signedOut = 0
+      f.servicos.auth.aoMudarSessao(() => signedOut++)
       abrir('/painel', f)
       await waitFor(() => expect(f.chamadas.sair).toBe(1))
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 0))
-        await new Promise((r) => setTimeout(r, 0))
-      })
+      await waitFor(() => expect(signedOut).toBe(1))
+      await esvaziar()
       // o SIGNED_OUT já foi emitido, mas a reavaliação dele espera a primeira terminar
       expect(f.chamadas.usuarioAtual, nome).toBe(1)
       await act(async () => f.liberarSair())
+      // controle positivo com a mesma espera: liberado o sair, a reavaliação começa dentro dela (se o código ganhar uma
+      // volta a mais do que a espera cobre, este passo falha, e a asserção negativa acima não passa sem conferir nada)
+      await esvaziar()
+      expect(f.chamadas.usuarioAtual, nome).toBe(2)
       await esperarAvaliacoes(f, 2)
       expect(screen.getByText(texto), nome).toBeTruthy()
       if (nome === 'fora da lista') expect(screen.getByRole('heading', { name: 'Acesso não liberado' })).toBeTruthy()
@@ -229,13 +240,14 @@ describe('entrada e guarda', () => {
         liberar = () => resolve('equipe')
       })
     abrir('/painel', f, { busca: '?code=abc' })
+    // a avaliação já chegou ao papel (pendente): a limpeza da URL só pode vir depois de ele resolver
     await waitFor(() => expect(liberar).not.toBeNull())
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0))
-    })
+    await esvaziar()
     expect(f.chamadas.limpar).toEqual([])
     await act(async () => liberar?.())
-    await waitFor(() => expect(f.chamadas.limpar).toHaveLength(1))
+    // controle positivo com a mesma espera (VER-078, N3): resolvido o papel, a limpeza sai dentro dela
+    await esvaziar()
+    expect(f.chamadas.limpar).toHaveLength(1)
     expect(await screen.findByRole('button', { name: 'Sair' })).toBeTruthy()
   })
 

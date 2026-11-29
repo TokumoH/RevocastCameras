@@ -1,4 +1,4 @@
-import { describe, test, expect } from 'vitest'
+import { describe, test, expect, vi } from 'vitest'
 import { ErroDeAcesso } from './portas'
 import type { RepositorioDeAcesso, ServicoDeAutenticacao, ServicosDeMembro } from './portas'
 import type { Papel } from './papeis'
@@ -167,10 +167,16 @@ describe('resolverAcesso', () => {
         resolvido = true
         return e
       })
-      await new Promise((r) => setTimeout(r, 0))
-      expect(contagem.sair, JSON.stringify(esperado)).toBe(1)
+      const esvaziar = () => new Promise((r) => setTimeout(r, 0))
+      // primeiro o fato positivo (VER-078, N3): o `sair()` foi chamado; só então a espera e a asserção negativa
+      await vi.waitFor(() => expect(contagem.sair, JSON.stringify(esperado)).toBe(1))
+      await esvaziar()
       expect(resolvido, JSON.stringify(esperado)).toBe(false)
       liberar()
+      // controle positivo com a mesma espera: liberado o `sair()`, a avaliação termina dentro dela (se ganhar uma volta a
+      // mais do que a espera cobre, este passo falha, e o `false` acima não passa sem conferir nada)
+      await esvaziar()
+      expect(resolvido, JSON.stringify(esperado)).toBe(true)
       expect(await promessa).toEqual(esperado)
       expect(resolvido).toBe(true)
     }

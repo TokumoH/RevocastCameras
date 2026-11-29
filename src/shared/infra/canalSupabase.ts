@@ -433,11 +433,12 @@ export function criarFabricaDeCanais(
             if (e !== null) f(e, remetente)
           })
         },
-        // E6 (PLA-007, D7): só a `versao` do evento `estado`, pelo leitor tolerante (chega também a de um estado recusado)
+        // E6 (PLA-007, D7): só a `versao` do evento `estado`, pelo leitor tolerante (chega também a de um estado recusado),
+        // com o remetente (VER-078, I1: quem lê descarta o de uma sessão revogada, como em `aoEstado`)
         aoVersaoDoEstado(f) {
-          return alca.aoBroadcast((evento, payload) => {
+          return alca.aoBroadcast((evento, payload, remetente) => {
             const versao = evento === EVENTOS_DO_ESTADO.estado ? lerVersaoDaMensagem(payload) : null
-            if (versao !== null) f(versao)
+            if (versao !== null) f(versao, remetente)
           })
         },
         aoMudarEstado: alca.aoEstado,

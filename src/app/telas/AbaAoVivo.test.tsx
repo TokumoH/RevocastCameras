@@ -2171,6 +2171,99 @@ describe('aba Ao vivo — checklist completo, versão e resumo (PLA-007, Tarefa 
     }
   })
 
+  test('versao-de-revogado-nao-conta: a sessão de um aparelho revogado (ou fora da lista) na presença não entra no item da versão (VER-078, N1)', async () => {
+    const m = montar({ dispositivos: [{ ...CAMERA_PAREADA, revogadoEm: PAREADO_EM }, PALCO_PAREADO] })
+    await ateQue(() => screen.queryByRole('cell', { name: 'PC do estúdio' }) !== null)
+    const comVersaoAntiga = {
+      // a câmera revogada, até o corte do token, e uma sessão que não é de nenhum aparelho da lista, as duas em outra versão
+      [SESSAO_ANTIGA]: [{ tipo: 'camera', dispositivoId: CAMERA, versao: 'abc1234', obs: null, video: { estado: 'conectado', telaLigada: 'travada', bateria: 0.5 } }],
+      [SESSAO_OUTRA]: [{ tipo: 'camera', dispositivoId: CAMERA, versao: 'abc1234', obs: null }],
+      [SESSAO_PALCO]: [{ tipo: 'obs_palco', dispositivoId: PALCO, versao: 'local', obs: { ...OBS_PRONTO } }],
+    }
+    presencaNa(m, comVersaoAntiga)
+    // sentinela da mesma presença (`aoMudarPresenca` e `aoVersoes` saem da mesma passada): o palco conectado
+    await ateQue(() => (within(linhaDe('PC do estúdio')).getAllByRole('cell')[2].textContent ?? '').startsWith('Conectado'))
+    expect(within(linhaDe('Celular de gravação')).getAllByRole('cell')[2].textContent).toBe('Revogado')
+    expect(itemQueComeca('Todos os aparelhos')).toEqual([TEXTO_DO_CHECKLIST_NOVO.versao, 'pronto'])
+    // controle positivo: a mesma presença com a câmera não revogada conta a versão dela (e só a dela)
+    cleanup()
+    const n = montar({ dispositivos: [CAMERA_PAREADA, PALCO_PAREADO] })
+    await ateQue(() => screen.queryByRole('cell', { name: 'PC do estúdio' }) !== null)
+    presencaNa(n, comVersaoAntiga)
+    await ateQue(() => itens().some(([t]) => t.startsWith('1 aparelho')))
+    expect(itemQueComeca('1 aparelho')).toEqual(['1 aparelho está em outra versão do app: recarregue-o.', 'pendente'])
+  })
+
+  test('sonda-volta-depois-de-conferir-escondida: "Conferir agora" pendente, página escondida e mostrada → a sonda periódica volta depois da resposta (VER-078, I2)', async () => {
+    const visibilidade = (estado: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { value: estado, configurable: true })
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+    const m = montarEpisodio({ teste: EP_A })
+    try {
+      await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+      // o roteiro da revisão final: "Conferir agora" com a resposta pendurada (o projeto acordando)
+      let responder: (v: null) => void = () => {}
+      m.episodioAtivo.mockImplementationOnce(() => new Promise((ok) => (responder = ok)))
+      const antes = m.episodioAtivo.mock.calls.length
+      fireEvent.click(botao(TEXTO_DO_CHECKLIST_COMPLETO.conferirAgora))
+      expect(m.episodioAtivo.mock.calls.length).toBe(antes + 1)
+      // a frase manda ir ao painel do Supabase (outra aba): a página fica escondida e volta com a sonda ainda pendente
+      visibilidade('hidden')
+      visibilidade('visible')
+      act(() => responder(null))
+      const resposta = Date.now()
+      // a sonda periódica volta: uma a cada CONSULTA_DO_PROJETO_MS depois da resposta, 10 em 200 s (D15)
+      await ate(resposta, CONSULTA_DO_PROJETO_MS - 1)
+      expect(m.episodioAtivo.mock.calls.length).toBe(antes + 1)
+      await ate(resposta, 10 * CONSULTA_DO_PROJETO_MS)
+      expect(m.episodioAtivo.mock.calls.length).toBe(antes + 11)
+      // e continua uma por vez: nada a mais antes da hora da seguinte
+      await ate(resposta, 11 * CONSULTA_DO_PROJETO_MS - 1)
+      expect(m.episodioAtivo.mock.calls.length).toBe(antes + 11)
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    }
+  })
+
+  test('sonda-escondida-de-novo-antes-da-resposta: visível com "Conferir agora" pendente e escondida de novo antes da resposta → nenhuma sonda escondida; de volta, 1 em 20 s (VER-078, revisão focada N-R1)', async () => {
+    const visibilidade = (estado: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { value: estado, configurable: true })
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+    const m = montarEpisodio({ teste: EP_A })
+    try {
+      await ateQue(() => screen.queryByRole('region', { name: 'Comandos' }) !== null)
+      let responder: (v: null) => void = () => {}
+      m.episodioAtivo.mockImplementationOnce(() => new Promise((ok) => (responder = ok)))
+      const antes = m.episodioAtivo.mock.calls.length
+      fireEvent.click(botao(TEXTO_DO_CHECKLIST_COMPLETO.conferirAgora))
+      expect(m.episodioAtivo.mock.calls.length).toBe(antes + 1)
+      // visível com a sonda pendente (o agendamento espera a resposta) e escondida de novo antes dela
+      visibilidade('hidden')
+      visibilidade('visible')
+      visibilidade('hidden')
+      act(() => responder(null))
+      const resposta = Date.now()
+      // a resposta chega com a página escondida: nada agendado, nenhuma sonda em 200 s (os guardas de visibilidade)
+      await ate(resposta, 10 * CONSULTA_DO_PROJETO_MS)
+      expect(m.episodioAtivo.mock.calls.length).toBe(antes + 1)
+      // de volta: a sonda recomeça, 1 em 20 s
+      visibilidade('visible')
+      const volta = Date.now()
+      await ate(volta, CONSULTA_DO_PROJETO_MS - 1)
+      expect(m.episodioAtivo.mock.calls.length).toBe(antes + 1)
+      await ate(volta, CONSULTA_DO_PROJETO_MS)
+      expect(m.episodioAtivo.mock.calls.length).toBe(antes + 2)
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    }
+  })
+
   test('versao-de-presenca-recusada-na-aba: a versão de uma presença que o leitor estrito recusa conta, e o aparelho não aparece conectado', async () => {
     const m = montar({ dispositivos: [CAMERA_PAREADA, PALCO_PAREADO] })
     await ateQue(() => screen.queryByRole('cell', { name: 'PC do estúdio' }) !== null)

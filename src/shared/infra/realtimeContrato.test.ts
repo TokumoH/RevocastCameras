@@ -86,10 +86,18 @@ function real(): Implementacao {
       const phx = phoenixDe(c)
       phx.socket.isConnected = () => true
       phx.socket.push = (m) => enviadas.push(m)
+      const antes = enviadas.length
       c.subscribe(f)
-      await tique()
-      const join = enviadas.find((m) => m.event === 'phx_join')
-      if (!join) throw new Error('phx_join não enviado')
+      // por condição (VER-068; VER-078, N4): o supabase-js manda o `phx_join` depois das voltas internas dele (o `setAuth`),
+      // que não são deste teste; o `join` é o deste canal (o primeiro depois do `subscribe`)
+      const join = await vi.waitFor(
+        () => {
+          const achado = enviadas.slice(antes).find((m) => m.event === 'phx_join')
+          if (!achado) throw new Error('phx_join não enviado')
+          return achado
+        },
+        { timeout: 4000, interval: 1 },
+      )
       phx.trigger('phx_reply', { status: 'ok', response: {} }, join.ref, join.join_ref)
     },
     untrackSemResposta(c) {

@@ -812,9 +812,17 @@ export function AbaAoVivo({
   if (marcacoes.chave !== episodioDaAba) setMarcacoes({ chave: episodioDaAba, marcados: new Set() })
   const marcados = marcacoes.chave === episodioDaAba ? marcacoes.marcados : new Set<number>()
   const versoesAtuais = versoes.alca !== null && versoes.alca === estudio ? versoes.lista : []
-  /** A versão de cada sessão de aparelho na presença (chave = `auth.uid()`); várias entradas da mesma sessão: vale a diferente. */
+  /**
+   * A versão de cada sessão de aparelho na presença (chave = `auth.uid()`); várias entradas da mesma sessão: vale a diferente.
+   * Só as sessões atuais dos aparelhos não revogados da lista (VER-078, N1): a sessão revogada pode seguir na presença até o
+   * corte e não fala mais pelo aparelho (a mesma regra de `videoDe` e de `versaoIgual`).
+   */
+  const sessoesAtuais = new Set(lista.flatMap((d) => (d.revogadoEm === null && d.usuarioAnonimoId !== null ? [d.usuarioAnonimoId] : [])))
   const versaoDaSessao = new Map<string, Versao>()
-  for (const v of versoesAtuais) if (!versaoDaSessao.has(v.usuario) || v.versao !== VERSAO_DO_APP) versaoDaSessao.set(v.usuario, v.versao)
+  for (const v of versoesAtuais) {
+    if (!sessoesAtuais.has(v.usuario)) continue
+    if (!versaoDaSessao.has(v.usuario) || v.versao !== VERSAO_DO_APP) versaoDaSessao.set(v.usuario, v.versao)
+  }
   /** O aparelho com versão diferente da do painel (`null` = a presença dele não diz a versão). */
   const versaoIgual = (d: Dispositivo): boolean | null => {
     const v = d.usuarioAnonimoId === null ? undefined : versaoDaSessao.get(d.usuarioAnonimoId)
@@ -826,7 +834,8 @@ export function AbaAoVivo({
   const itensNovos: ItemDoChecklist[] = [
     itemDoProjeto(av.ultimaRespostaEm, Math.max(relogio, av.ultimaRespostaEm ?? relogio)),
     itemDasCenas(situacaoDoPalco === undefined ? undefined : situacaoDoPalco === null ? null : situacaoDoPalco.cenasAusentes),
-    // conta pelas versões de `aoVersoes` (sem membro nem versão nula; revisões da T3 e da T4), uma por sessão (revisão da T6, N3)
+    // conta pelas versões de `aoVersoes` (sem membro nem versão nula; revisões da T3 e da T4), uma por sessão (revisão da T6, N3),
+    // só das sessões atuais dos aparelhos não revogados (VER-078, N1)
     itemDaVersao(VERSAO_DO_APP, [...versaoDaSessao.values()]),
     itemDaBateria(bateriaDaCamera),
   ]

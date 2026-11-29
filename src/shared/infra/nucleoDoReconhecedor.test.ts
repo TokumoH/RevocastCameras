@@ -466,9 +466,11 @@ describe('atenderMensagens', () => {
 
   test('fila: um quadro que chega com o iniciar ainda em curso só é atendido depois do pronto (em ordem)', async () => {
     let soltar: () => void = () => undefined
+    let pendurado = false
     const m = montar({ resultado: () => ({ gestures: [[{ categoryName: 'Victory', score: 0.9 }]] }) })
     const fetchReal = m.fetchOriginal.getMockImplementation()
     m.fetchOriginal.mockImplementationOnce(async (entrada: unknown) => {
+      pendurado = true
       await new Promise<void>((r) => (soltar = r))
       return (fetchReal as (e: unknown) => Promise<Response>)(entrada)
     })
@@ -476,9 +478,14 @@ describe('atenderMensagens', () => {
     const atender = atenderMensagens(m.nucleo, (msg) => postados.push(msg))
     const a = atender({ tipo: 'iniciar' })
     const b = atender({ tipo: 'quadro', quadro: quadroFalso(), em: 1 })
+    // primeiro o fato positivo (VER-078, N3): o iniciar chegou ao download pendurado; só então a espera e a asserção negativa
+    // (sem a fila, o quadro seria atendido aqui, sem o iniciar ter terminado)
+    await vi.waitFor(() => expect(pendurado).toBe(true))
     await new Promise<void>((r) => setTimeout(r, 0))
     expect(postados).toEqual([])
     soltar()
+    // controle positivo: solto o download, os dois saem em ordem (por condição: o corpo da resposta é do `fetch` do Node)
+    await vi.waitFor(() => expect(postados).toEqual([{ tipo: 'pronto' }, { tipo: 'leitura', gesto: 'Victory', confianca: 0.9, ms: 0 }]))
     await a
     await b
     expect(postados).toEqual([{ tipo: 'pronto' }, { tipo: 'leitura', gesto: 'Victory', confianca: 0.9, ms: 0 }])

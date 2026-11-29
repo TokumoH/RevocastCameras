@@ -1157,6 +1157,29 @@ describe('/controle: versão do palco, sem consulta periódica e um aviso por ve
     expect(m.reavaliar).not.toHaveBeenCalled()
   })
 
+  test('versao-de-palco-revogado-ignorada: a versão do estado de um palco revogado não acende a frase; a do palco novo, sim (VER-078, I1)', async () => {
+    const m = montar()
+    await ateQue(() => screen.queryByRole('button', { name: '✂️ CLIPE' }) !== null && m.canal.abertos().includes(estadoT()))
+    palcoPresente(m)
+    await ateQue(() => screen.queryByText(TEXTO_DO_CONTROLE.palcoAusente) === null)
+    // o palco antigo é revogado e avisado em `estudio` (D5): o estado dele deixa de valer por 15 min, e a versão também
+    act(() => m.canal.entregar('estudio', 'revogacao', { usuario: PALCO, remetente: OUTRO }))
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr({ cenaObs: 'Cena Close', versao: 'abc1234' })))
+    // sentinela depois do estado do revogado (os ouvintes do canal falso saem em ordem): a presença sem palco acende o
+    // aviso de palco ausente; quando ele aparece, a versão do revogado, se passasse, já estaria na tela
+    act(() => m.canal.sincronizarPresenca('estudio', {}))
+    await ateQue(() => screen.queryByText(TEXTO_DO_CONTROLE.palcoAusente) !== null)
+    expect(frase()).toBeNull()
+    expect(screen.queryByText('Close', { selector: 'strong' })).toBeNull()
+    // o palco novo (outra sessão) com outra versão: a frase aparece
+    const NOVO = 'a1b2c3d4-0000-4000-8000-000000000004'
+    act(() => m.canal.sincronizarPresenca('estudio', { [NOVO]: [{ tipo: 'obs_palco', dispositivoId: DISPOSITIVO, versao: 'abc1234', obs: null }] }))
+    act(() => m.canal.entregar(estadoT(), 'estado', estadoNoAr({ cenaObs: 'Cena Close', versao: 'abc1234', remetente: NOVO })))
+    await ateQue(() => frase() !== null)
+    expect(screen.getByText('Close', { selector: 'strong' })).toBeTruthy()
+    expect(m.reavaliar).not.toHaveBeenCalled()
+  })
+
   test('versao-e-erro-de-envio: a frase da versão é `status`; com o erro do envio na tela, um só role="alert" (revisão da T6, N1)', async () => {
     const m = montar()
     await ateQue(() => screen.queryByRole('button', { name: '✂️ CLIPE' }) !== null && m.canal.abertos().includes(estadoT()))
