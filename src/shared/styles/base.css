@@ -1,0 +1,623 @@
+*,
+*::before,
+*::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  overflow-x: clip;
+  color: var(--ink);
+  font: 400 17px/1.65 var(--font-body);
+  background: var(--paper) radial-gradient(var(--dots) 1.2px, transparent 1.2px) 0 0 / 22px 22px;
+}
+h1, h2, h3 { margin: 0; font-family: var(--font-display); font-weight: 400; line-height: 1.05; }
+h1 { font-size: clamp(36px, 7vw, 64px); }
+p { margin: 0; }
+a { color: inherit; }
+img { max-width: 100%; height: auto; }
+:focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+
+/* Cartão-adesivo */
+.cartao {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  padding: 28px;
+  background: var(--card);
+  border: var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.cartao--rosa { background: var(--pink-soft); }
+.cartao--ciano { background: var(--cyan-soft); }
+.cartao--areia { background: var(--sand-soft); }
+
+/* Botão */
+.botao {
+  display: inline-block;
+  padding: 10px 22px;
+  color: var(--on-accent);
+  font: 400 20px/1.2 var(--font-display);
+  text-decoration: none;
+  background: var(--pink);
+  border: var(--border);
+  border-radius: 999px;
+  box-shadow: 4px 4px 0 var(--ink);
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+.botao:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--ink); }
+.botao:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink); }
+.botao--ciano { background: var(--cyan); }
+
+/* Tela provisória centralizada */
+.tela {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 20px;
+}
+.tela .cartao { width: min(480px, 100%); }
+.tela__logo { width: 120px; }
+
+/* Botão de contorno (ação secundária, como "Sair") */
+.botao--contorno { color: var(--ink); background: var(--card); }
+
+/* Mensagem (aviso da entrada): info em ciano, erro em rosa */
+.mensagem {
+  width: 100%;
+  padding: 10px 14px;
+  font-weight: 700;
+  background: var(--cyan-soft);
+  border: var(--border);
+  border-radius: 12px;
+}
+.mensagem--erro { background: var(--pink-soft); }
+
+/* Cabeçalho do membro: e-mail, papel e "Sair", acima do conteúdo da área */
+.cabecalho-membro {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 10px 20px;
+  background: var(--card);
+  border-bottom: var(--border);
+}
+.cabecalho-membro__email { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.cabecalho-membro__papel {
+  padding: 2px 12px;
+  font-family: var(--font-display);
+  background: var(--sand-soft);
+  border: var(--border);
+  border-radius: 999px;
+}
+.cabecalho-membro .botao { padding: 6px 16px; font-size: 17px; }
+.cabecalho-membro ~ .tela { min-height: auto; }
+
+/* Tela larga (painel): cartão até 960 px; a coluna minmax(0, 1fr) deixa a tabela rolar por dentro em vez de alargar o cartão */
+.tela--larga .cartao { width: min(960px, 100%); grid-template-columns: minmax(0, 1fr); }
+
+/* Abas (tablist/tab/tabpanel): pílulas com borda; a ativa em ciano */
+.abas { display: grid; gap: 16px; width: 100%; min-width: 0; }
+.abas__lista { display: flex; flex-wrap: wrap; gap: 8px; }
+.aba {
+  padding: 6px 16px;
+  color: var(--ink);
+  font: 400 17px/1.2 var(--font-display);
+  background: var(--card);
+  border: var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.aba:hover { background: var(--cyan-soft); }
+.aba--ativa,
+.aba--ativa:hover { color: var(--on-accent); background: var(--cyan); box-shadow: 3px 3px 0 var(--ink); }
+.abas__painel { display: grid; gap: 14px; min-width: 0; }
+.abas__painel[hidden] { display: none; }
+
+/* Aba Membros: formulário de inclusão e tabela da lista de acesso */
+.membros { position: relative; display: grid; gap: 14px; min-width: 0; } /* relative: segura as regiões de aviso vazias (.so-leitor) */
+.membros h2 { font-size: 28px; }
+.membros__incluir { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; }
+.campo { display: grid; flex: 1 1 200px; gap: 4px; min-width: 0; }
+.campo label { font-weight: 700; }
+.campo input,
+.campo select,
+.campo textarea,
+.tabela select {
+  min-width: 0;
+  padding: 6px 10px;
+  color: var(--ink);
+  font: inherit;
+  background: var(--card);
+  border: var(--border);
+  border-radius: 12px;
+}
+.membros__incluir .campo:first-child { flex-basis: 260px; }
+.tabela-rolavel { position: relative; max-width: 100%; overflow-x: auto; border: var(--border); border-radius: 12px; }
+.tabela { width: 100%; border-collapse: collapse; }
+.tabela caption { padding: 8px 12px; font-weight: 700; text-align: left; }
+.tabela th,
+.tabela td { padding: 8px 12px; text-align: left; vertical-align: middle; border-top: 2px solid var(--ink); }
+.tabela th { font: 400 18px/1.2 var(--font-display); background: var(--sand-soft); }
+.tabela__email { min-width: 18ch; font-weight: 700; overflow-wrap: anywhere; }
+.tabela__fraco { color: var(--gray); font-style: italic; }
+.tabela__acoes { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.tabela__aviso { min-width: 14ch; font-size: 15px; line-height: 1.4; }
+
+/* Botão pequeno (ações por linha), botão desabilitado durante uma escrita e etiqueta ("Você") */
+.botao--pequeno { padding: 4px 12px; font-size: 16px; box-shadow: 3px 3px 0 var(--ink); }
+.botao:disabled { cursor: not-allowed; opacity: 0.55; transform: none; box-shadow: 3px 3px 0 var(--ink); }
+.etiqueta {
+  padding: 2px 12px;
+  font-family: var(--font-display);
+  background: var(--sand-soft);
+  border: var(--border);
+  border-radius: 999px;
+}
+
+/* Só para leitor de tela (rótulo do seletor de papel de cada linha) */
+.so-leitor {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Aba Biblioteca (E2, Tarefa 5): uso, área de envio, fila de envios, listas de sons e imagens e prévia */
+.biblioteca { position: relative; display: grid; gap: 14px; min-width: 0; } /* relative: segura as regiões de aviso vazias (.so-leitor) */
+.biblioteca h2 { font-size: 28px; }
+.biblioteca h3 { font-size: 22px; }
+.uso { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.uso__alerta { padding: 2px 10px; font-weight: 700; background: var(--pink-soft); border: var(--border); border-radius: 12px; }
+.envio {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px;
+  background: var(--sand-soft);
+  border: 3px dashed var(--ink);
+  border-radius: var(--radius);
+}
+.envio--arrastando { background: var(--cyan-soft); border-style: solid; }
+.envio__rotulo { font: 400 20px/1.2 var(--font-display); }
+.envio__dica { font-size: 15px; line-height: 1.4; }
+.envio input[type="file"] { max-width: 100%; min-width: 0; font: inherit; }
+.fila,
+.lista-de-midias { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.fila li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--card);
+  border: var(--border);
+  border-radius: 12px;
+}
+.fila__nome { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.fila__erro { min-width: 0; padding: 2px 10px; font-weight: 700; background: var(--pink-soft); border: var(--border); border-radius: 12px; }
+.fila__aviso { font-size: 15px; font-weight: 700; line-height: 1.4; }
+.barra-de-progresso { display: inline-flex; gap: 8px; align-items: center; }
+.barra-de-progresso progress { width: min(180px, 40vw); accent-color: var(--cyan); }
+.lista-de-midias li {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--card);
+  border: var(--border);
+  border-radius: 12px;
+}
+.lista-de-midias__cabeca { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; min-width: 0; }
+.lista-de-midias__nome { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.lista-de-midias__campos { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; min-width: 0; }
+.lista-de-midias__campos .campo { flex-basis: 160px; }
+.lista-de-midias__campos .campo--curto { flex: 0 1 90px; }
+.lista-de-midias__volume { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.lista-de-midias__volume input { flex: 1 1 auto; min-width: 0; padding: 0; accent-color: var(--pink); background: transparent; border: 0; }
+.lista-de-midias__volume output { min-width: 5ch; font-weight: 700; text-align: right; }
+.lista-de-midias__confirmacao {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 8px 12px;
+  background: var(--pink-soft);
+  border: var(--border);
+  border-radius: 12px;
+}
+.previa { display: block; max-width: min(360px, 100%); }
+audio.previa { width: 100%; }
+img.previa { width: auto; height: auto; max-height: 240px; object-fit: contain; background: var(--paper); border: var(--border); border-radius: 12px; }
+
+/* Abas Cenas e Gestos (E2, Tarefa 6): formulário em linha com dica, tabela de cenas com edição e confirmação na linha, mapa de gestos */
+.cenas,
+.gestos-aba { position: relative; display: grid; gap: 14px; min-width: 0; } /* relative: segura as regiões de aviso vazias (.so-leitor) */
+.cenas h2,
+.gestos-aba h2 { font-size: 28px; }
+.cenas h3 { font-size: 22px; }
+.formulario-em-linha { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; min-width: 0; }
+.formulario-em-linha__dica { flex: 1 1 100%; font-size: 15px; line-height: 1.4; }
+.tabela__nome { min-width: 12ch; overflow-wrap: anywhere; }
+.tabela__obs { font-weight: 700; white-space: pre-wrap; }
+.tabela input {
+  width: 100%;
+  min-width: 10ch;
+  padding: 6px 10px;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+  background: var(--card);
+  border: var(--border);
+  border-radius: 12px;
+}
+.confirmacao-na-linha {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 18ch;
+  padding: 8px 12px;
+  font-size: 15px;
+  line-height: 1.4;
+  background: var(--pink-soft);
+  border: var(--border);
+  border-radius: 12px;
+}
+.sugestoes {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--sand-soft);
+  border: var(--border);
+  border-radius: 12px;
+}
+.sugestoes__titulo { font-weight: 700; }
+.gestos__dica { font-size: 15px; font-weight: 700; line-height: 1.4; }
+.gestos { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.gestos li {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--card);
+  border: var(--border);
+  border-radius: 12px;
+}
+.gestos__cabeca { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.gestos__emoji { font-size: 28px; line-height: 1; }
+.gestos__nome { min-width: 0; font: 400 20px/1.2 var(--font-display); overflow-wrap: anywhere; }
+.gestos__campos { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; min-width: 0; }
+.gestos__campos .campo { flex-basis: 180px; }
+.gestos__campos select { width: 100%; }
+
+/* Aba Episódios (E2, Tarefa 7): nota da E3, episódio aberto, cartões de aviso (texto literal com as quebras de linha) e formulário de aviso */
+.episodios { position: relative; display: grid; gap: 14px; min-width: 0; } /* relative: segura as regiões de aviso vazias (.so-leitor) */
+.episodios h2 { font-size: 28px; }
+.episodios h3 { font-size: 24px; }
+.episodios h4 { margin: 0; font: 400 20px/1.2 var(--font-display); }
+.episodios__nota {
+  justify-self: start;
+  padding: 4px 12px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  background: var(--sand-soft);
+  border: var(--border);
+  border-radius: 12px;
+}
+.episodio { display: grid; gap: 14px; min-width: 0; }
+.episodio > button { justify-self: start; } /* "Excluir episódio" no tamanho do texto, não na largura da coluna */
+.episodio__cabeca { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; min-width: 0; }
+.episodio__cabeca h3 { min-width: 0; overflow-wrap: anywhere; }
+.campo--data { flex: 0 1 190px; }
+.avisos { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.aviso-cartao {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--card);
+  border: var(--border);
+  border-radius: 12px;
+}
+.aviso-cartao--editando { background: var(--cyan-soft); }
+.aviso-cartao__cabeca { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; }
+.aviso-cartao__ordem { font-family: var(--font-display); }
+.aviso-cartao__titulo { min-width: 0; font: 400 20px/1.2 var(--font-display); overflow-wrap: anywhere; }
+.aviso-cartao__duracao { padding: 0 10px; font-size: 15px; font-weight: 700; background: var(--sand-soft); border: var(--border); border-radius: 999px; }
+.aviso-cartao__texto { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.aviso-cartao__link { min-width: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.aviso-cartao__url { font-weight: 700; }
+.aviso-cartao__fraco { color: var(--gray); font-size: 15px; font-style: italic; }
+.aviso-cartao__imagem { display: grid; gap: 6px; justify-items: start; min-width: 0; font-size: 15px; line-height: 1.4; }
+.aviso-cartao__nome { font-weight: 700; overflow-wrap: anywhere; }
+.aviso-formulario { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; background: var(--sand-soft); border: var(--border); border-radius: 12px; }
+.aviso-formulario__linha { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; min-width: 0; }
+.aviso-formulario .campo--curto { flex: 0 1 170px; }
+.campo textarea { resize: vertical; } /* o resto vem da regra de `.campo input` */
+
+/* Rotas de dispositivo (E3, Tarefa 6): o rótulo e as mensagens fixas quebram em vez de alargar o cartão em 320 px */
+.tela-de-dispositivo .cartao > p { overflow-wrap: anywhere; }
+
+/* /obs/palco (Fonte de navegador do OBS, D16): a classe `palco` vem do script do index.html antes da primeira pintura (N2);
+   fundo transparente (inclusive o pontilhado do body) e esquema claro, para o navegador não pintar o fundo escuro padrão */
+html.palco, html.palco body { background: transparent; }
+html.palco { color-scheme: light; }
+.palco-no-ar { position: fixed; inset: 0; pointer-events: none; }
+.palco-no-ar > * { pointer-events: auto; }
+/* Aviso no ar: cartão do RevoCast no canto inferior esquerdo; título, texto (com as quebras de linha) e link como texto */
+.aviso-no-ar {
+  position: absolute;
+  bottom: 24px;
+  left: 24px;
+  display: grid;
+  gap: 8px;
+  max-width: min(640px, calc(100% - 48px));
+  padding: 18px 22px;
+  background: var(--card);
+  border: var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.aviso-no-ar__titulo { min-width: 0; font-size: clamp(26px, 4vw, 44px); overflow-wrap: anywhere; }
+.aviso-no-ar__texto { min-width: 0; font-size: clamp(18px, 2.4vw, 26px); white-space: pre-line; overflow-wrap: anywhere; }
+.aviso-no-ar__link { min-width: 0; font-weight: 800; overflow-wrap: anywhere; }
+.aviso-no-ar__imagem { max-height: 40vh; justify-self: start; border: var(--border); border-radius: 12px; }
+/* Selo de estado (tecla `s`, 5 s) e painel do obs-websocket (tecla `c`, 2 min): só com a saída parada (D10, D16) */
+.selo-do-palco {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  display: grid;
+  max-width: calc(100% - 32px);
+  padding: 8px 16px;
+  font: 400 20px/1.3 var(--font-display);
+  background: var(--sand-soft);
+  border: var(--border);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.config-do-palco {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  gap: 10px;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  padding: 20px;
+  background: var(--card);
+  border: var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transform: translate(-50%, -50%);
+}
+.config-do-palco h2 { font-size: 28px; }
+.config-do-palco .campo span { font-weight: 700; }
+.config-do-palco__aviso { padding: 8px 12px; font-weight: 800; background: var(--pink-soft); border: var(--border); border-radius: 12px; }
+.config-do-palco__dica { font-size: 15px; color: var(--gray); }
+
+/* /controle (E3, Tarefa 7): mobile-first, conteúdo no topo; botões de pelo menos 44 px que não dependem de `hover`
+   (o toque é sinalizado pelo `:active` e o foco pelo `:focus-visible`; desabilitado = opacidade e cursor) */
+.tela.controle { place-items: start center; }
+.comandos { display: grid; gap: 14px; width: 100%; min-width: 0; }
+.comandos h2, .comandos h3 { font-size: 24px; }
+.comandos__estado { display: grid; gap: 6px; min-width: 0; padding: 10px 14px; background: var(--sand-soft); border: var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.comandos__cabeca { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; min-width: 0; }
+.comandos__titulo { min-width: 0; font: 400 20px/1.2 var(--font-display); overflow-wrap: anywhere; }
+.selo-no-ar { padding: 2px 12px; font: 400 18px/1.3 var(--font-display); background: var(--cyan); color: var(--on-accent); border: var(--border); border-radius: 999px; }
+.selo-no-ar--ao-vivo { background: var(--pink); }
+.comandos__grupo { display: grid; gap: 8px; min-width: 0; }
+.comandos__lista { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.comandos__lista--coluna { display: grid; grid-template-columns: minmax(0, 1fr); }
+.botao-grande { min-width: 44px; min-height: 44px; max-width: 100%; overflow-wrap: anywhere; touch-action: manipulation; }
+
+/* Aba Ao vivo, dispositivos (E3, Tarefa 8): lista, botões de pareamento, link e QR; nada estoura em 320 px */
+.dispositivos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.dispositivos h2 { font-size: 28px; }
+.dispositivos__rotulo { min-width: 12ch; font-weight: 700; overflow-wrap: anywhere; }
+.dispositivos__situacao { padding: 0 10px; font-size: 15px; font-weight: 700; white-space: nowrap; background: var(--sand-soft); border: var(--border); border-radius: 999px; }
+.dispositivos__situacao--conectado { background: var(--cyan-soft); }
+.dispositivos__situacao--revogado { background: var(--pink-soft); }
+.dispositivos__acoes { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; min-width: 0; }
+.dispositivos__acoes .botao { max-width: 100%; overflow-wrap: anywhere; }
+.dispositivos__dica { font-size: 15px; color: var(--gray); }
+.link-de-pareamento { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; min-width: 0; padding: 12px 14px; background: var(--sand-soft); border: var(--border); border-radius: 12px; }
+.link-de-pareamento .campo { justify-self: stretch; }
+.link-de-pareamento input { font-size: 15px; } /* o link longo rola dentro do campo, sem alargar o cartão */
+.link-de-pareamento__rodape { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; min-width: 0; }
+.link-de-pareamento__validade { font-weight: 800; }
+/* QR: escuro sobre claro nos dois modos (é o que os leitores esperam); quadrado, até 280 px, sem passar da coluna */
+.qr { display: block; width: 280px; max-width: 100%; height: auto; aspect-ratio: 1; background: var(--qr-fundo); border: var(--border); border-radius: 12px; }
+.qr__modulos { fill: var(--qr-modulo); }
+
+/* Aba Ao vivo, parte 2 (E3, Tarefa 9): seções em coluna; episódio no ar, confirmações, checklist e comandos; nada estoura em 320 px */
+.ao-vivo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; min-width: 0; }
+.episodio-ao-vivo, .checklist, .comandos-do-painel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.episodio-ao-vivo h2, .checklist h2, .comandos-do-painel > h2 { font-size: 28px; }
+.episodio-ao-vivo select { max-width: 100%; }
+.episodio-ao-vivo__acoes { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; min-width: 0; }
+.episodio-ao-vivo__acoes .botao { max-width: 100%; overflow-wrap: anywhere; }
+.episodio-ao-vivo__confirmacao { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; background: var(--pink-soft); border: var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.episodio-no-ar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; min-width: 0; padding: 10px 14px; background: var(--sand-soft); border: var(--border); border-radius: 12px; }
+.episodio-no-ar__titulo { min-width: 0; font: 400 20px/1.2 var(--font-display); overflow-wrap: anywhere; }
+.checklist h3 { margin: 0; font: 400 20px/1.2 var(--font-display); }
+.checklist__fixo { display: grid; gap: 6px; min-width: 0; margin: 0; padding-left: 1.4em; overflow-wrap: anywhere; }
+.checklist__automatico { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.checklist__item { position: relative; display: flex; gap: 10px; align-items: baseline; min-width: 0; overflow-wrap: anywhere; }
+.checklist__texto { min-width: 0; }
+.checklist__sinal {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  font-weight: 800;
+  background: var(--sand-soft);
+  border: var(--border);
+  border-radius: 999px;
+}
+.checklist__item--pronto .checklist__sinal { background: var(--cyan-soft); }
+.checklist__item--pendente .checklist__sinal { background: var(--pink-soft); }
+
+/* /camera pareado (E4, PLA-005 D7 e D10): tela preta com um ponto discreto; o celular é a lente, de costas para as
+   apresentadoras. O preto (#000) é exceção declarada, como o fundo transparente do palco: a tela não pode iluminar a sala
+   nem gastar bateria à toa; o texto usa `--texto-na-tela-preta` (cinza baixo, igual nos dois modos, 5,7:1), sem fundo claro. A área de toque cobre a tela inteira, e a
+   coluna por cima dela também recebe o toque e rola quando não cabe (celular deitado com as barras do navegador; VER-052,
+   rodada 2); os botões ficam na coluna, com pelo menos 44 px e sem depender de `hover`. Nada passa de 320 px (frases quebram). */
+.tela-preta { position: fixed; inset: 0; overflow: hidden; color: var(--texto-na-tela-preta); background: #000; }
+.toque-da-camera {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.toque-da-camera:focus-visible { outline-offset: -6px; }
+.camera-no-ar {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 12px;
+  padding: 36px 16px 16px;
+  text-align: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  cursor: pointer;
+}
+.camera-no-ar > * { flex-shrink: 0; max-width: min(100%, 36rem); overflow-wrap: anywhere; }
+/* só a prévia encolhe: com a tela baixa ou deitada, o texto e o botão "Esconder" ficam inteiros na tela (rodada 1, I1) */
+.camera-no-ar > .previa-da-camera { flex: 0 1 auto; min-height: 0; }
+.ponto-da-camera { position: absolute; top: 16px; right: 16px; width: 10px; height: 10px; border-radius: 50%; opacity: 0.6; }
+.ponto-da-camera--cinza { background: var(--gray); }
+.ponto-da-camera--ciano { background: var(--cyan); }
+.ponto-da-camera--rosa { background: var(--pink); }
+.status-da-camera { font-size: 15px; line-height: 1.4; }
+.status-da-camera--instrucoes { display: grid; gap: 6px; text-align: left; }
+/* gestos no status do toque (E5, Tarefa 8; PLA-006, D12): a situação e o último gesto, como o resto do status; a cor é a
+   da tela preta (sem cor própria), e a frase longa (`lento`, `sem_suporte`) quebra pela regra da coluna em 320 px */
+.status-dos-gestos { font-size: 15px; line-height: 1.4; }
+.botao-da-camera {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 18px;
+  color: var(--texto-na-tela-preta);
+  font: inherit;
+  font-size: 15px;
+  background: transparent;
+  border: 1px solid var(--texto-na-tela-preta);
+  border-radius: 999px;
+}
+.previa-da-camera { display: block; width: 100%; max-width: 100%; height: auto; max-height: 60vh; object-fit: contain; background: #000; }
+
+/* /obs/camera (Fonte de navegador do OBS com o vídeo da câmera, D8 do PLA-005): a classe `obs-camera` vem do mesmo script do
+   index.html, antes da primeira pintura; fundo transparente e esquema claro como o palco. Só o vídeo, em tela cheia, sem
+   cortar (`object-fit: contain`) e sem fundo próprio; o selo (tecla `s`) reusa o `.selo-do-palco`. */
+html.obs-camera, html.obs-camera body { background: transparent; }
+html.obs-camera { color-scheme: light; }
+.obs-camera-no-ar { position: fixed; inset: 0; overflow: hidden; }
+.video-da-obs-camera { display: block; width: 100%; height: 100%; object-fit: contain; background: transparent; }
+
+/* Aba Ao vivo, vídeo (E4, Tarefa 6; D13 do PLA-005): a situação do vídeo da presença abaixo do selo "Conectado" da câmera e
+   do `obs_camera`. Quebra em linhas dentro da célula (a tabela rola dentro do `.tabela-rolavel`); nada estoura em 320 px. */
+.situacao-do-video { display: block; min-width: 12ch; max-width: 28ch; margin-top: 4px; font-size: 15px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+
+/* Gestos (E5, Tarefa 7; PLA-006, D6, D7, D12). Interruptor: pílula com os tokens (claro e escuro pelos mesmos `--ink`,
+   `--card` e `--cyan`), alvo de 44 px pelo `.botao-grande`, sem depender de `hover`; o estado vem de `aria-checked` (o
+   valor do estado no ar). Último gesto em destaque leve. Na lista, a situação dos gestos e o seletor "Reconhecer gestos"
+   quebram em linhas dentro da célula (a tabela rola no `.tabela-rolavel`); nada estoura em 320 px. */
+.interruptor-dos-gestos { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; }
+.interruptor-dos-gestos > .mensagem { flex: 1 1 100%; }
+.interruptor-dos-gestos__rotulo { font: 400 22px/1.2 var(--font-display); }
+.interruptor-dos-gestos__botao {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 16px 6px 8px;
+  color: var(--ink);
+  font: 800 17px/1.2 var(--font-body);
+  background: var(--card);
+  border: var(--border);
+  border-radius: 999px;
+  box-shadow: 3px 3px 0 var(--ink);
+  cursor: pointer;
+}
+.interruptor-dos-gestos__botao:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.interruptor-dos-gestos__botao:disabled { color: var(--gray); cursor: not-allowed; border-style: dashed; box-shadow: none; transform: none; } /* sem `opacity`: o texto continua legível */
+.interruptor-dos-gestos__trilho { position: relative; flex: 0 0 auto; width: 46px; height: 26px; background: var(--sand-soft); border: var(--border); border-radius: 999px; }
+.interruptor-dos-gestos__trilho::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: var(--ink);
+  border-radius: 999px;
+  transition: transform 0.12s;
+}
+.interruptor-dos-gestos__botao[aria-checked="true"] .interruptor-dos-gestos__trilho { background: var(--cyan); }
+.interruptor-dos-gestos__botao[aria-checked="true"] .interruptor-dos-gestos__trilho::after { transform: translateX(20px); }
+.interruptor-dos-gestos__valor { min-width: 0; overflow-wrap: anywhere; }
+.ultimo-gesto strong { overflow-wrap: anywhere; }
+.situacao-dos-gestos { display: block; min-width: 12ch; max-width: 28ch; margin-top: 4px; font-size: 15px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.reconhecer-gestos { display: grid; gap: 4px; min-width: 14ch; margin-bottom: 8px; font-size: 15px; font-weight: 700; }
+.reconhecer-gestos select { min-height: 44px; max-width: 100%; font: inherit; }
+
+/* Registro de ações (PLA-007, Tarefa 5; D6): uma linha por ação, que quebra dentro dela a 320 px; a hora em algarismos
+   tabulares; "TESTE" em pílula com os tokens (`--ink` sobre `--pink-soft`, que trocam juntos no modo escuro); nada sai da largura da tela. */
+.registro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.registro h2 { font-size: 28px; }
+.registro h3 { font-size: 20px; line-height: 1.2; }
+.registro__cabeca { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; min-width: 0; }
+.registro__lista { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.registro__linha { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; padding: 8px 12px; background: var(--card); border: var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.registro__hora { font-weight: 800; font-variant-numeric: tabular-nums; }
+.registro__origem, .registro__autor { min-width: 0; font-size: 15px; color: var(--gray); }
+.registro__acao { flex: 1 1 14ch; min-width: 0; }
+.registro__teste { padding: 0 8px; font-size: 13px; font-weight: 800; letter-spacing: 0.04em; color: var(--ink); background: var(--pink-soft); border: 2px solid var(--ink); border-radius: 999px; }
+.registro__mais { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; }
+.registro__dica { min-width: 0; font-size: 15px; color: var(--gray); overflow-wrap: anywhere; }
+.registro-do-episodio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; min-width: 0; margin-top: 16px; }
+.registro-do-episodio > .registro { justify-self: stretch; }
+.registro-do-episodio__nome { font-weight: 800; overflow-wrap: anywhere; }
+/* os botões do registro com alvo de toque de 44 px (revisão da T5, N1); só eles, o resto do `.botao--pequeno` não muda */
+.botao--registro { min-height: 44px; }
+
+/* E6, Tarefa 6 (PLA-007, D7–D9): o checklist completo. Marcações com o `label` inteiro como alvo de 44 px (a caixa de 24 px
+   e o texto que quebra a 320 px); o resumo do topo em destaque com os tokens (pronto em `--cyan-soft`, pendente em
+   `--pink-soft`, que trocam juntos no modo escuro); "Conferir agora" e "Copiar resumo do ensaio" com 44 px; o texto do
+   resumo num `textarea` só de leitura que nunca passa da largura; a versão diferente na linha do aparelho quebra na célula. */
+.checklist__marcacao { display: flex; gap: 10px; align-items: center; min-height: 44px; min-width: 0; cursor: pointer; }
+.checklist__marcacao input { flex: 0 0 auto; width: 24px; height: 24px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.checklist__marcacao span { min-width: 0; overflow-wrap: anywhere; }
+.checklist__resumo { justify-self: start; max-width: 100%; margin: 0; padding: 4px 12px; font-weight: 800; color: var(--ink); border: var(--border); border-radius: 999px; overflow-wrap: anywhere; }
+.checklist__resumo--pronto { background: var(--cyan-soft); }
+.checklist__resumo--pendente { background: var(--pink-soft); }
+.checklist__acoes { display: flex; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+.botao--checklist { min-height: 44px; }
+.checklist__versao { margin: 0; font-size: 15px; color: var(--gray); overflow-wrap: anywhere; }
+.resumo-do-ensaio { display: grid; gap: 6px; min-width: 0; }
+.resumo-do-ensaio p { margin: 0; }
+.resumo-do-ensaio__texto { box-sizing: border-box; width: 100%; max-width: 100%; min-height: 12em; padding: 8px; font: 15px/1.4 ui-monospace, monospace; color: var(--ink); background: var(--card); border: var(--border); border-radius: 12px; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dispositivos__versao { display: block; min-width: 12ch; max-width: 28ch; margin-top: 4px; font-size: 15px; font-weight: 700; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.episodio-ao-vivo__pendencias { margin: 0; font-weight: 800; overflow-wrap: anywhere; }
